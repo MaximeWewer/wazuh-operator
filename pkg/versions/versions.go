@@ -281,6 +281,7 @@ type WazuhVersionInfo struct {
 var wazuhVersionMapping = map[string]WazuhVersionInfo{
 	// BEGIN generated-mapping (managed by hack/version-sync - do not remove markers)
 	// Wazuh 4.14.x - OpenSearch 2.19.3+
+	"4.14.11": {WazuhVersion: "4.14.11", OpenSearchVersion: "2.19.7", PrometheusExporterPluginVersion: "2.19.7.0"},
 	"4.14.10": {WazuhVersion: "4.14.10", OpenSearchVersion: "2.19.6", PrometheusExporterPluginVersion: "2.19.6.0"},
 	"4.14.9":  {WazuhVersion: "4.14.9", OpenSearchVersion: "2.19.6", PrometheusExporterPluginVersion: "2.19.6.0"},
 	"4.14.8":  {WazuhVersion: "4.14.8", OpenSearchVersion: "2.19.6", PrometheusExporterPluginVersion: "2.19.6.0"},
