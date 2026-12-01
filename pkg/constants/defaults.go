@@ -353,3 +353,17 @@ var DefaultLogRotationPaths = []string{
 	"/var/ossec/logs/alerts/",
 	"/var/ossec/logs/archives/",
 }
+
+// Wazuh API response cache (internal/adapters): successful GETs polled by every
+// reconcile, served from memory for these durations. Writes to /agents, /groups or
+// /security invalidate the related entries.
+const (
+	// WazuhAPICacheManagerInfo backs the IsHealthy pre-check before API operations.
+	WazuhAPICacheManagerInfo = time.Minute
+	// WazuhAPICacheAgents covers the agent listing of WazuhAgentGroupAssignment.
+	WazuhAPICacheAgents = 15 * time.Minute
+	// WazuhAPICacheAgentsSummary covers the agent metrics of the WazuhCluster status.
+	WazuhAPICacheAgentsSummary = 5 * time.Minute
+	// WazuhAPICacheSecurityUsers covers the dashboard API user run_as lookup.
+	WazuhAPICacheSecurityUsers = 15 * time.Minute
+)

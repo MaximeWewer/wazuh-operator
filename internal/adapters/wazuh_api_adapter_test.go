@@ -343,3 +343,176 @@ func TestRulesetFilesAndValidation(t *testing.T) {
 		t.Errorf("ValidateConfiguration(invalid) = %v, want ErrInvalidConfiguration with the Wazuh message", err)
 	}
 }
+
+// countingAPI counts the non-login requests per "METHOD path?query".
+type countingAPI struct {
+	mu     sync.Mutex
+	hits   map[string]int
+	status atomic.Int32
+}
+
+func newCountingAPI(t *testing.T) (*countingAPI, *WazuhAPIAdapter) {
+	t.Helper()
+	c := &countingAPI{hits: map[string]int{}}
+	c.status.Store(http.StatusOK)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/security/user/authenticate" {
+			_, _ = w.Write([]byte(`{"data":{"token":"t"},"error":0}`))
+			return
+		}
+		c.mu.Lock()
+		c.hits[r.Method+" "+r.URL.RequestURI()]++
+		c.mu.Unlock()
+		w.WriteHeader(int(c.status.Load()))
+		_, _ = w.Write([]byte(`{"data":{"affected_items":[]},"error":0}`))
+	}))
+	t.Cleanup(srv.Close)
+	return c, NewWazuhAPIAdapter(WazuhAPIConfig{BaseURL: srv.URL, Username: "u", Password: "p", Insecure: true})
+}
+
+func (c *countingAPI) count(key string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.hits[key]
+}
+
+func get(t *testing.T, a *WazuhAPIAdapter, path string) string {
+	t.Helper()
+	resp, err := a.doRequest(context.Background(), http.MethodGet, path, nil)
+	if err != nil {
+		t.Fatalf("GET %s: %v", path, err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(b)
+}
+
+// TestResponseCacheServesPolledReads: the endpoints polled by every reconcile are
+// fetched once within their TTL, the body is intact on every hit, and the query
+// string is part of the key (pagination, select).
+func TestResponseCacheServesPolledReads(t *testing.T) {
+	c, a := newCountingAPI(t)
+	for _, path := range []string{"/manager/info", "/agents?limit=500&offset=0", "/agents/summary/status", "/security/users"} {
+		for range 3 {
+			if body := get(t, a, path); !strings.Contains(body, "affected_items") {
+				t.Fatalf("GET %s: unexpected body %q", path, body)
+			}
+		}
+		if n := c.count("GET " + path); n != 1 {
+			t.Errorf("GET %s reached the API %d times, want 1", path, n)
+		}
+	}
+	get(t, a, "/agents?limit=500&offset=500")
+	if n := c.count("GET /agents?limit=500&offset=500"); n != 1 {
+		t.Errorf("another page must not be served from the first page's entry (hits %d)", n)
+	}
+	// Uncached paths always reach the API.
+	get(t, a, "/cluster/status")
+	get(t, a, "/cluster/status")
+	if n := c.count("GET /cluster/status"); n != 2 {
+		t.Errorf("GET /cluster/status hits = %d, want 2 (not cached)", n)
+	}
+}
+
+// TestResponseCacheSkipsErrors: only successful responses are cached.
+func TestResponseCacheSkipsErrors(t *testing.T) {
+	c, a := newCountingAPI(t)
+	c.status.Store(http.StatusNotFound)
+	for range 2 {
+		resp, err := a.doRequest(context.Background(), http.MethodGet, "/security/users", nil)
+		if err == nil {
+			resp.Body.Close()
+		}
+	}
+	if n := c.count("GET /security/users"); n != 2 {
+		t.Errorf("error responses cached: hits = %d, want 2", n)
+	}
+}
+
+// TestResponseCacheInvalidatedByWrites: a write to /agents or /groups drops the
+// cached agent reads, a write to /security drops the cached users, so a reconcile
+// sees its own change immediately.
+func TestResponseCacheInvalidatedByWrites(t *testing.T) {
+	c, a := newCountingAPI(t)
+	get(t, a, "/agents?select=name")
+	get(t, a, "/agents/summary/status")
+	get(t, a, "/security/users")
+	get(t, a, "/manager/info")
+
+	resp, err := a.doRequest(context.Background(), http.MethodPut, "/agents/group?group_id=linux&agents_list=001", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	get(t, a, "/agents?select=name")
+	get(t, a, "/agents/summary/status")
+	get(t, a, "/security/users")
+	get(t, a, "/manager/info")
+	if n := c.count("GET /agents?select=name"); n != 2 {
+		t.Errorf("agents list after an agent write: hits = %d, want 2", n)
+	}
+	if n := c.count("GET /agents/summary/status"); n != 2 {
+		t.Errorf("agents summary after an agent write: hits = %d, want 2", n)
+	}
+	if n := c.count("GET /security/users"); n != 1 {
+		t.Errorf("users must stay cached after an agent write: hits = %d", n)
+	}
+	if n := c.count("GET /manager/info"); n != 1 {
+		t.Errorf("manager info must stay cached after an agent write: hits = %d", n)
+	}
+
+	resp, err = a.doRequest(context.Background(), http.MethodPost, "/security/users", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	get(t, a, "/security/users")
+	if n := c.count("GET /security/users"); n != 2 {
+		t.Errorf("users after a security write: hits = %d, want 2", n)
+	}
+
+	resp, err = a.doRequest(context.Background(), http.MethodDelete, "/groups?groups_list=old", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	get(t, a, "/agents?select=name")
+	if n := c.count("GET /agents?select=name"); n != 3 {
+		t.Errorf("agents list after a group write: hits = %d, want 3", n)
+	}
+}
+
+// TestResponseCacheExpires: an entry past its TTL is fetched again.
+func TestResponseCacheExpires(t *testing.T) {
+	c, a := newCountingAPI(t)
+	get(t, a, "/manager/info")
+	a.cacheMu.Lock()
+	e := a.respCache["/manager/info"]
+	e.expires = time.Now().Add(-time.Second)
+	a.respCache["/manager/info"] = e
+	a.cacheMu.Unlock()
+	get(t, a, "/manager/info")
+	if n := c.count("GET /manager/info"); n != 2 {
+		t.Errorf("expired entry not refetched: hits = %d, want 2", n)
+	}
+}
+
+func TestResponseCacheTTLs(t *testing.T) {
+	cases := map[string]time.Duration{
+		"/manager/info":                     time.Minute,
+		"/agents?limit=500":                 15 * time.Minute,
+		"/agents/summary/status":            5 * time.Minute,
+		"/security/users?search=wazuh":      15 * time.Minute,
+		"/agents/001":                       0,
+		"/manager/configuration/validation": 0,
+		"/rules/files/linux.xml":            0,
+	}
+	for path, want := range cases {
+		if got := responseCacheTTL(path); got != want {
+			t.Errorf("responseCacheTTL(%q) = %s, want %s", path, got, want)
+		}
+	}
+}

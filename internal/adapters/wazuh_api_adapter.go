@@ -55,6 +55,104 @@ type WazuhAPIAdapter struct {
 	failures         int
 	// rateLimited marks a back-off started by a 429: the API is up, only over its quota.
 	rateLimited bool
+
+	// cacheMu guards respCache, the short-lived cache of read-only GET responses
+	// (see responseCacheTTL): shared by every controller through SharedWazuhAPIAdapter.
+	cacheMu   sync.Mutex
+	respCache map[string]cachedResponse
+}
+
+// cachedResponse is a successful GET body kept until expires.
+type cachedResponse struct {
+	body    []byte
+	header  http.Header
+	expires time.Time
+}
+
+// responseCacheTTL returns how long a successful GET of path (without its query
+// string) may be served from cache; 0 means never cached. These endpoints were
+// polled by every reconcile and saturated the manager API, whose requests time out
+// after 10 s (observed in production: about 1,100 /manager/info and 900 /agents
+// calls in 2 hours for 8 agent group assignments).
+func responseCacheTTL(path string) time.Duration {
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		path = path[:i]
+	}
+	switch path {
+	case "/manager/info":
+		return constants.WazuhAPICacheManagerInfo
+	case "/agents":
+		return constants.WazuhAPICacheAgents
+	case "/agents/summary/status":
+		return constants.WazuhAPICacheAgentsSummary
+	case "/security/users":
+		return constants.WazuhAPICacheSecurityUsers
+	}
+	return 0
+}
+
+// invalidatedBy returns the cached path prefixes a write to path makes stale, so a
+// reconcile reads the real state right after its own change instead of a stale list.
+func invalidatedBy(path string) []string {
+	switch {
+	case strings.HasPrefix(path, "/agents"), strings.HasPrefix(path, "/groups"):
+		return []string{"/agents"}
+	case strings.HasPrefix(path, "/security"):
+		return []string{"/security/users"}
+	}
+	return nil
+}
+
+// cachedGet returns a fresh cached response for a GET of path, or nil.
+func (a *WazuhAPIAdapter) cachedGet(path string) *http.Response {
+	a.cacheMu.Lock()
+	defer a.cacheMu.Unlock()
+	c, ok := a.respCache[path]
+	if !ok {
+		return nil
+	}
+	if time.Now().After(c.expires) {
+		delete(a.respCache, path)
+		return nil
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK, Status: "200 OK", Header: c.header.Clone(),
+		Body: io.NopCloser(bytes.NewReader(c.body)), ContentLength: int64(len(c.body)),
+	}
+}
+
+// storeGet caches a successful GET response and returns an equivalent unread one.
+func (a *WazuhAPIAdapter) storeGet(path string, resp *http.Response, ttl time.Duration) (*http.Response, error) {
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response body: %w", err)
+	}
+	a.cacheMu.Lock()
+	if a.respCache == nil {
+		a.respCache = map[string]cachedResponse{}
+	}
+	a.respCache[path] = cachedResponse{body: body, header: resp.Header.Clone(), expires: time.Now().Add(ttl)}
+	a.cacheMu.Unlock()
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp, nil
+}
+
+// invalidate drops cached responses whose path starts with one of prefixes.
+func (a *WazuhAPIAdapter) invalidate(prefixes []string) {
+	if len(prefixes) == 0 {
+		return
+	}
+	a.cacheMu.Lock()
+	defer a.cacheMu.Unlock()
+	for k := range a.respCache {
+		for _, p := range prefixes {
+			if strings.HasPrefix(k, p) {
+				delete(a.respCache, k)
+				break
+			}
+		}
+	}
 }
 
 // ErrAPIUnavailable is returned while the Wazuh API is unreachable, overloaded (429) or
@@ -298,6 +396,19 @@ func (a *WazuhAPIAdapter) doRequest(ctx context.Context, method, path string, bo
 // Wazuh manager regenerates its JWT signing key on restart, which silently
 // invalidates a token the client still believes is valid (tokenExp is local).
 func (a *WazuhAPIAdapter) doRequestWithContentType(ctx context.Context, method, path string, body io.Reader, contentType string) (*http.Response, error) {
+	ttl := time.Duration(0)
+	if method == http.MethodGet {
+		ttl = responseCacheTTL(path)
+		if ttl > 0 {
+			if resp := a.cachedGet(path); resp != nil {
+				return resp, nil
+			}
+		}
+	} else {
+		// A write makes the related cached reads stale, whatever its outcome.
+		defer a.invalidate(invalidatedBy(path))
+	}
+
 	// Buffer the body so the request can be replayed on retry; an io.Reader is
 	// consumed by the first attempt and would leave the retry with an empty body.
 	var buf []byte
@@ -343,7 +454,12 @@ func (a *WazuhAPIAdapter) doRequestWithContentType(ctx context.Context, method, 
 			a.tokenExp = time.Time{}
 		}
 		a.mu.Unlock()
-		return send()
+		if resp, err = send(); err != nil {
+			return nil, err
+		}
+	}
+	if ttl > 0 && resp.StatusCode == http.StatusOK {
+		return a.storeGet(path, resp, ttl)
 	}
 	return resp, nil
 }
