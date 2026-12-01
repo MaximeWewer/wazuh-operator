@@ -38950,7 +38950,7 @@ spec:
                         description: Enable Wazuh exporter sidecar
                         type: boolean
                       image:
-                        default: ghcr.io/maximewewer/wazuh-prometheus-exporter:2026.11.1
+                        default: ghcr.io/maximewewer/wazuh-prometheus-exporter:2026.12.1
                         description: Image for the exporter
                         type: string
                       logLevel:
