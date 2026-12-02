@@ -44,7 +44,12 @@ func TestCDBListName_SubdirAndTraversal(t *testing.T) {
 		valid bool
 	}{
 		{"blocked-ips", true},
-		{"malicious-ioc/malicious-ip", true},
+		{"threat-intel/blocked-ips", true},
+		{"malicious-ioc/heimdall-ip", true},
+		// Restored from the Wazuh image on every manager start.
+		{"malicious-ioc/malicious-ip", false},
+		{"malicious-ioc/malicious-domains", false},
+		{"malicious-ioc/malware-hashes", false},
 		{"a/b/c", true},
 		{"a_b-c/d_e-f", true},
 		{"/leading", false},

@@ -1752,7 +1752,7 @@ The `format` field selects the converter applied to raw `content`/`source` text.
 | Field         | Type              | Required | Default | Description                                                          |
 | ------------- | ----------------- | -------- | ------- | -------------------------------------------------------------------- |
 | `clusterRefs` | []WazuhClusterRef | **Yes**  | -       | Target clusters (cross-namespace)                                    |
-| `listName`    | string            | **Yes**  | -       | List path (no extension) under `/var/ossec/etc/lists/`. A single name (`blocked-ips`) or a subdirectory path (`malicious-ioc/malicious-ip`); segments are `[a-zA-Z0-9_-]+` joined by single `/` (no leading/trailing/double slash or `..`) |
+| `listName`    | string            | **Yes**  | -       | List path (no extension) under `/var/ossec/etc/lists/`. A single name (`blocked-ips`) or a subdirectory path (`threat-intel/blocked-ips`, not the reserved stock `malicious-ioc/*` lists); segments are `[a-zA-Z0-9_-]+` joined by single `/` (no leading/trailing/double slash or `..`) |
 | `description` | string            | No       | -       | Description                                                          |
 | `targetNodes` | string            | No       | `all`   | Target manager nodes (master/workers/all)                           |
 | `entries`     | []CDBListEntry    | No\*     | -       | Static inline key/value pairs                                       |
@@ -1869,7 +1869,7 @@ spec:
     refreshInterval: 24h
 ```
 
-Reference the list from a rule with `<list field="...">etc/lists/<listName></list>`. Subdirectory list names (e.g. `malicious-ioc/malicious-ip`) let you manage grouped IOC lists as CRs instead of baking them into the image and hand-declaring them in `manager.config.ruleset.lists` - see [`examples/wazuh-content/wazuhcdblist-ioc-subdir.yaml`](examples/wazuh-content/wazuhcdblist-ioc-subdir.yaml) for a full IOC feed example (IPs, domains, and `sha256:family` hashes under one subdirectory).
+Reference the list from a rule with `<list field="...">etc/lists/<listName></list>`. Subdirectory list names (e.g. `threat-intel/blocked-ips`) let you manage grouped IOC lists as CRs instead of baking them into the image and hand-declaring them in `manager.config.ruleset.lists` - see [`examples/wazuh-content/wazuhcdblist-ioc-subdir.yaml`](examples/wazuh-content/wazuhcdblist-ioc-subdir.yaml) for a full IOC feed example (IPs, domains, and `sha256:family` hashes under one subdirectory). The stock list paths `malicious-ioc/malicious-ip`, `malicious-ioc/malicious-domains` and `malicious-ioc/malware-hashes` are rejected: the Wazuh 4.14+ image copies its own version over them on every manager start, after the operator installed the list.
 
 ### WazuhActiveResponse
 

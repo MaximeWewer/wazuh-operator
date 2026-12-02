@@ -38,9 +38,19 @@ func NewCDBListValidator(c client.Client) *CDBListValidator {
 }
 
 // cdbListNameRegex allows a single name or a subdirectory path
-// (e.g. "blocked-ips" or "malicious-ioc/malicious-ip"). Each segment is a safe
+// (e.g. "blocked-ips" or "threat-intel/blocked-ips"). Each segment is a safe
 // name; leading/trailing/double slashes, ".", and ".." are rejected.
 var cdbListNameRegex = regexp.MustCompile(`^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$`)
+
+// imageManagedCDBLists are the list files the Wazuh manager image (4.14+) copies over the
+// volume on every start (0-wazuh-init, PERMANENT_DATA_EXCP), after the operator installed
+// its lists: a WazuhCDBList at one of these paths would report Applied while the manager
+// serves the stock file. They stay usable as the stock lists (see config.StockRulesetLists).
+var imageManagedCDBLists = map[string]struct{}{
+	"malicious-ioc/malicious-ip":      {},
+	"malicious-ioc/malicious-domains": {},
+	"malicious-ioc/malware-hashes":    {},
+}
 
 // Validate performs validation of a WazuhCDBList.
 func (v *CDBListValidator) Validate(ctx context.Context, list *wazuhv1.WazuhCDBList) *ValidationResult {
@@ -55,6 +65,11 @@ func (v *CDBListValidator) Validate(ctx context.Context, list *wazuhv1.WazuhCDBL
 		result.addError(fmt.Sprintf("listName '%s' is too long (max 128 characters)", name))
 	case !cdbListNameRegex.MatchString(name):
 		result.addError(fmt.Sprintf("listName '%s' is invalid: use safe path segments (alphanumeric, '_', '-') optionally separated by single '/', with no leading/trailing/double slash or '..'", name))
+	}
+	if _, reserved := imageManagedCDBLists[name]; reserved {
+		result.addError(fmt.Sprintf("listName '%s' is reserved: the Wazuh manager image restores its stock "+
+			"etc/lists/%s on every start, overwriting the list; choose another name (e.g. '%s-custom') "+
+			"and reference it from your rules", name, name, name))
 	}
 
 	// Exactly one content source must be provided.

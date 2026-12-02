@@ -136,10 +136,13 @@ spec:
                 description: |-
                   ListName is the CDB list path (without extension) created under
                   /var/ossec/etc/lists/ on the manager. A single filename (e.g. "blocked-ips")
-                  or a subdirectory path (e.g. "malicious-ioc/malicious-ip") is allowed; the
+                  or a subdirectory path (e.g. "threat-intel/blocked-ips") is allowed; the
                   operator mounts the file at /var/ossec/etc/lists/<listName> and injects the
                   matching <list>etc/lists/<listName></list> entry. Each path segment must be a
-                  safe name (no ".", "..", leading/trailing/double slash).
+                  safe name (no ".", "..", leading/trailing/double slash). The stock lists
+                  malicious-ioc/malicious-ip, malicious-ioc/malicious-domains and
+                  malicious-ioc/malware-hashes are reserved: the Wazuh image restores them on
+                  every manager start.
                 maxLength: 128
                 pattern: ^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$
                 type: string

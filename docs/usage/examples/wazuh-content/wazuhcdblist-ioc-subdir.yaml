@@ -1,15 +1,19 @@
 # WazuhCDBList - IOC lists grouped under a subdirectory.
 #
-# listName accepts a subdirectory path (e.g. "malicious-ioc/malicious-ip"): the file
-# is mounted at /var/ossec/etc/lists/malicious-ioc/malicious-ip and the operator
-# auto-injects <list>etc/lists/malicious-ioc/malicious-ip</list> into ossec.conf.
+# listName accepts a subdirectory path (e.g. "threat-intel/malicious-ip"): the file
+# is mounted at /var/ossec/etc/lists/threat-intel/malicious-ip and the operator
+# auto-injects <list>etc/lists/threat-intel/malicious-ip</list> into ossec.conf.
 # This lets you manage grouped IOC feeds as versioned CRs instead of baking the files
 # into the image and hand-declaring them in manager.config.ruleset.lists.
 #
+# Do not use the stock paths malicious-ioc/malicious-ip, malicious-ioc/malicious-domains
+# or malicious-ioc/malware-hashes: the Wazuh 4.14+ image restores its own copy of them on
+# every manager start, so the operator rejects these names.
+#
 # Reference them from rules, e.g.:
-#   <list field="srcip"     lookup="match_key">etc/lists/malicious-ioc/malicious-ip</list>
-#   <list field="dns.rrname" lookup="match_key">etc/lists/malicious-ioc/malicious-domains</list>
-#   <list field="sha256"    lookup="match_key">etc/lists/malicious-ioc/malware-hashes</list>
+#   <list field="srcip"     lookup="match_key">etc/lists/threat-intel/malicious-ip</list>
+#   <list field="dns.rrname" lookup="match_key">etc/lists/threat-intel/malicious-domains</list>
+#   <list field="sha256"    lookup="match_key">etc/lists/threat-intel/malware-hashes</list>
 ---
 # Malicious source IPs (key-only entries -> "ip:").
 apiVersion: resources.wazuh.com/v1
@@ -19,7 +23,7 @@ metadata:
   namespace: wazuh
 spec:
   clusterRefs: [{name: wazuh, namespace: wazuh}]
-  listName: malicious-ioc/malicious-ip
+  listName: threat-intel/malicious-ip
   description: "Known malicious source IPs (IOC feed)"
   format: cdb          # content is already CDB-formatted (key:value / key:)
   targetNodes: all
@@ -36,7 +40,7 @@ metadata:
   namespace: wazuh
 spec:
   clusterRefs: [{name: wazuh, namespace: wazuh}]
-  listName: malicious-ioc/malicious-domains
+  listName: threat-intel/malicious-domains
   description: "Known malicious domains (IOC feed)"
   format: cdb
   targetNodes: all
@@ -52,7 +56,7 @@ metadata:
   namespace: wazuh
 spec:
   clusterRefs: [{name: wazuh, namespace: wazuh}]
-  listName: malicious-ioc/malware-hashes
+  listName: threat-intel/malware-hashes
   description: "Known malware SHA256 hashes -> family (IOC feed)"
   format: cdb
   targetNodes: all
@@ -67,7 +71,7 @@ spec:
 #
 #   # IPs -> Feodo Tracker botnet C2 (format: iplist)
 #   spec:
-#     listName: malicious-ioc/malicious-ip
+#     listName: threat-intel/malicious-ip
 #     format: iplist
 #     source:
 #       url: https://feodotracker.abuse.ch/downloads/ipblocklist.txt
@@ -75,7 +79,7 @@ spec:
 #
 #   # SHA256 hashes -> MalwareBazaar recent (format: keylist)
 #   spec:
-#     listName: malicious-ioc/malware-hashes
+#     listName: threat-intel/malware-hashes
 #     format: keylist
 #     source:
 #       url: https://bazaar.abuse.ch/export/txt/sha256/recent/
