@@ -275,7 +275,7 @@ func TestReloadAnalysisd(t *testing.T) {
 
 func TestRulesetFilesAndValidation(t *testing.T) {
 	files := map[string]string{"/decoders/files/ok.xml": "<decoder name=\"ok\"/>\n"}
-	valid := true
+	valid, timedOut := true, false
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fail := func(code int, msg, id string) {
 			w.WriteHeader(code)
@@ -285,6 +285,11 @@ func TestRulesetFilesAndValidation(t *testing.T) {
 		case r.URL.Path == "/security/user/authenticate":
 			_, _ = w.Write([]byte(`{"data":{"token":"t"},"error":0}`))
 		case r.URL.Path == "/manager/configuration/validation" && r.Method == http.MethodGet:
+			if timedOut {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"title":"Wazuh Internal Error","detail":"Timeout executing API request","dapi_errors":{"master":{"error":"Timeout executing API request"}},"error":3021}`))
+				return
+			}
 			if valid {
 				_, _ = w.Write([]byte(`{"data":{"affected_items":[{"name":"master","status":"OK"}],"total_failed_items":0,"failed_items":[]},"error":0}`))
 				return
@@ -341,6 +346,16 @@ func TestRulesetFilesAndValidation(t *testing.T) {
 	valid = false
 	if err := a.ValidateConfiguration(ctx); !errors.Is(err, ErrInvalidConfiguration) || !strings.Contains(err.Error(), "(2101)") {
 		t.Errorf("ValidateConfiguration(invalid) = %v, want ErrInvalidConfiguration with the Wazuh message", err)
+	}
+	// A validation that exceeds the API request_timeout was not judged: unavailable, retried.
+	timedOut = true
+	err := a.ValidateConfiguration(ctx)
+	if !errors.Is(err, ErrAPIUnavailable) || errors.Is(err, ErrInvalidConfiguration) || !strings.Contains(err.Error(), "3021") {
+		t.Errorf("ValidateConfiguration(timed out) = %v, want ErrAPIUnavailable naming error 3021", err)
+	}
+	// It must not start the availability back-off: the other API calls keep working.
+	if err := a.DeleteRulesetFile(ctx, RulesetDecoders, "ok.xml"); err != nil {
+		t.Errorf("DeleteRulesetFile after a validation timeout = %v, want nil", err)
 	}
 }
 

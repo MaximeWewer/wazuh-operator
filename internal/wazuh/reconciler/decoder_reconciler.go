@@ -241,7 +241,7 @@ func (r *DecoderReconciler) reconcileDecoderForCluster(
 			}
 		case IsAPIUnavailable(err):
 			st.Phase = wazuhv1.DecoderPhasePending
-			st.Message = "Waiting for the Wazuh API to validate the decoder"
+			st.Message = fmt.Sprintf("Waiting for the Wazuh API to validate the decoder: %v", err)
 		default:
 			st.Phase = wazuhv1.DecoderPhaseFailed
 			st.Message = fmt.Sprintf("Failed to validate the decoder: %v", err)

@@ -244,7 +244,7 @@ func (r *RuleReconciler) reconcileRuleForCluster(
 			}
 		case IsAPIUnavailable(err):
 			st.Phase = wazuhv1.RulePhasePending
-			st.Message = "Waiting for the Wazuh API to validate the rule"
+			st.Message = fmt.Sprintf("Waiting for the Wazuh API to validate the rule: %v", err)
 		default:
 			st.Phase = wazuhv1.RulePhaseFailed
 			st.Message = fmt.Sprintf("Failed to validate the rule: %v", err)

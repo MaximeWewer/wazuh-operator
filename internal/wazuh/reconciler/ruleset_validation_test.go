@@ -43,6 +43,8 @@ type fakeRulesetAPI struct {
 	uploads   int
 	calls     int
 	brokenMsg string
+	// timeoutOn makes the validation exceed the API request_timeout while a file holds it.
+	timeoutOn string
 }
 
 func (f *fakeRulesetAPI) GetRulesetFile(_ context.Context, _ adapters.RulesetKind, name string) (string, error) {
@@ -77,6 +79,11 @@ func (f *fakeRulesetAPI) DeleteRulesetFile(_ context.Context, _ adapters.Ruleset
 
 func (f *fakeRulesetAPI) ValidateConfiguration(context.Context) error {
 	f.calls++
+	for _, c := range f.files {
+		if f.timeoutOn != "" && c == f.timeoutOn {
+			return fmt.Errorf("%w: the configuration validation exceeded the Wazuh API request_timeout (error 3021)", adapters.ErrAPIUnavailable)
+		}
+	}
 	for name, c := range f.files {
 		if strings.Contains(c, "bad") {
 			return fmt.Errorf("%w: master: (1202): Configuration error at 'etc/decoders/%s'", adapters.ErrInvalidConfiguration, name)
@@ -96,6 +103,7 @@ func TestValidateRulesetFile(t *testing.T) {
 		readOnly     bool
 		failWrite    string
 		brokenMsg    string
+		timeoutOn    string
 		wantRejected bool
 		wantErr      error // when set, the error must wrap it
 		wantAnyErr   bool
@@ -116,9 +124,12 @@ func TestValidateRulesetFile(t *testing.T) {
 			readOnly: true, wantAnyErr: true, wantFile: "v1"},
 		"restore failing after a rejection: retried, not rejected": {files: map[string]string{"new.xml": "v1"}, installed: "v1", candidate: "bad v2",
 			failWrite: "v1", wantErr: ErrRulesetRestoreFailed, wantFile: "bad v2"},
+		"validation timeout: installed version restored, retried, not rejected": {files: map[string]string{"new.xml": "v1"}, installed: "v1",
+			candidate: "v2", timeoutOn: "v2", wantErr: adapters.ErrAPIUnavailable, wantFile: "v1"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			api := &fakeRulesetAPI{files: tc.files, readOnly: tc.readOnly, failWrite: tc.failWrite, brokenMsg: tc.brokenMsg}
+			api := &fakeRulesetAPI{files: tc.files, readOnly: tc.readOnly, failWrite: tc.failWrite, brokenMsg: tc.brokenMsg,
+				timeoutOn: tc.timeoutOn}
 			err := validateRulesetFile(context.Background(), api, "ns/c", adapters.RulesetDecoders, "new.xml",
 				tc.candidate, tc.installed, tc.installed != "")
 			var rejected *RulesetRejectedError

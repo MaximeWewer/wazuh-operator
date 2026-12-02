@@ -874,12 +874,35 @@ func (a *WazuhAPIAdapter) ValidateConfiguration(ctx context.Context) error {
 
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
+		// The validation runs the whole ruleset load (analysisd -t): on a large ruleset it
+		// can exceed the API request_timeout, which answers 500 with error 3021. The
+		// configuration was not judged: report the API as unavailable so the caller retries
+		// instead of treating the file as rejected.
+		if wazuhErrorCode(body) == wazuhErrRequestTimeout {
+			return fmt.Errorf("%w: the configuration validation exceeded the Wazuh API request_timeout "+
+				"(error %d, see spec.manager.api.requestTimeoutSeconds)", ErrAPIUnavailable, wazuhErrRequestTimeout)
+		}
 		return fmt.Errorf("configuration validation failed with status %d: %s", resp.StatusCode, string(body))
 	}
 	if failed := failedItems(body); failed != "" {
 		return fmt.Errorf("%w: %s", ErrInvalidConfiguration, failed)
 	}
 	return nil
+}
+
+// wazuhErrRequestTimeout is the Wazuh API error code of a request that exceeded the API
+// request_timeout ("Timeout executing API request").
+const wazuhErrRequestTimeout = 3021
+
+// wazuhErrorCode returns the top-level "error" code of a Wazuh API error body, 0 when absent.
+func wazuhErrorCode(body []byte) int {
+	var result struct {
+		Error int `json:"error"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return 0
+	}
+	return result.Error
 }
 
 // failedItems returns the error messages of a Wazuh API response's failed_items, joined,
