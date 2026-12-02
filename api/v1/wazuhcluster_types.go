@@ -66,6 +66,23 @@ type WazuhClusterSpec struct {
 	Drain *DrainConfiguration `json:"drain,omitempty"`
 }
 
+// WazuhAPIServerSpec holds the Wazuh API server (wazuh-apid) settings the operator writes
+// to api.yaml. api.yaml lives on the manager PVC and is otherwise only seeded with the
+// image defaults on first start.
+type WazuhAPIServerSpec struct {
+	// RequestTimeoutSeconds sets the Wazuh API request_timeout (api.yaml
+	// intervals.request_timeout, Wazuh default 10). The configuration validation the
+	// operator runs before installing a rule or decoder loads the whole ruleset and can
+	// exceed 10 s on a large ruleset (Wazuh error 3021). Applied at the next manager
+	// start: changing it rolls the manager pods. To go back to the Wazuh default, set 10.
+	// Capped at 25 s, under the operator's own 30 s API client timeout: a longer request
+	// would be abandoned by the operator anyway.
+	// +optional
+	// +kubebuilder:validation:Minimum=5
+	// +kubebuilder:validation:Maximum=25
+	RequestTimeoutSeconds *int32 `json:"requestTimeoutSeconds,omitempty"`
+}
+
 // WazuhManagerClusterSpec defines the Wazuh manager cluster configuration (inline in WazuhCluster)
 type WazuhManagerClusterSpec struct {
 	// Master node configuration
@@ -83,6 +100,10 @@ type WazuhManagerClusterSpec struct {
 	// API credentials
 	// +optional
 	APICredentials *CredentialsSecretRef `json:"apiCredentials,omitempty"`
+
+	// Wazuh API server settings written to api.yaml on every manager node
+	// +optional
+	API *WazuhAPIServerSpec `json:"api,omitempty"`
 
 	// Agent registration password
 	// +optional

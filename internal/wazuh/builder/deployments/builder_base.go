@@ -55,6 +55,7 @@ type baseStatefulSetBuilder[T any] struct {
 	tolerations               []corev1.Toleration
 	affinity                  *corev1.Affinity
 	imagePullSecrets          []corev1.LocalObjectReference
+	apiRequestTimeout         int32 // api.yaml intervals.request_timeout, 0 = not managed
 	topologySpreadConstraints []corev1.TopologySpreadConstraint
 	labels                    map[string]string
 	annotations               map[string]string
@@ -251,6 +252,13 @@ func (b *baseStatefulSetBuilder[T]) WithTolerations(tolerations []corev1.Tolerat
 // WithAffinity sets the affinity
 func (b *baseStatefulSetBuilder[T]) WithAffinity(affinity *corev1.Affinity) T {
 	b.affinity = affinity
+	return b.self
+}
+
+// WithAPIRequestTimeout sets the Wazuh API request_timeout written to api.yaml at pod
+// start; 0 leaves api.yaml as it is.
+func (b *baseStatefulSetBuilder[T]) WithAPIRequestTimeout(seconds int32) T {
+	b.apiRequestTimeout = seconds
 	return b.self
 }
 
@@ -1105,14 +1113,28 @@ func initBaseVolumeMounts() []corev1.VolumeMount {
 // existing data or the operator-managed API cert in ssl/. A final mkdir guarantees the
 // RBAC directory even if the image backup is absent. Shared by the master and worker
 // builders (both mount api/configuration as a PVC subPath and run wazuh-apid).
-func buildSeedAPIConfigInitContainer(image string) corev1.Container {
+func buildSeedAPIConfigInitContainer(image string, requestTimeout int32) corev1.Container {
+	script := seedAPIConfigScript
+	if requestTimeout > 0 {
+		script += fmt.Sprintf(apiRequestTimeoutScript, requestTimeout, requestTimeout)
+	}
 	return corev1.Container{
 		Name:  constants.InitContainerNameSeedAPIConfig,
 		Image: image,
 		Command: []string{
 			"/bin/bash",
 			"-c",
-			`set -e
+			script,
+		},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: constants.VolumeNameWazuhData, MountPath: "/wazuh-data"},
+		},
+	}
+}
+
+// seedAPIConfigScript restores the API configuration defaults (see
+// buildSeedAPIConfigInitContainer).
+const seedAPIConfigScript = `set -e
 DEST=/wazuh-data/wazuh/api/configuration
 BACKUP=/var/ossec/data_tmp/permanent/var/ossec/api/configuration
 mkdir -p "$DEST"
@@ -1128,13 +1150,27 @@ else
 fi
 # Guarantee the RBAC directory exists (wazuh-apid creates security/rbac.db inside it).
 mkdir -p "$DEST/security"
-chown -R 999:999 "$DEST"`,
-		},
-		VolumeMounts: []corev1.VolumeMount{
-			{Name: constants.VolumeNameWazuhData, MountPath: "/wazuh-data"},
-		},
-	}
-}
+chown -R 999:999 "$DEST"
+`
+
+// apiRequestTimeoutScript sets api.yaml intervals.request_timeout to %d seconds in a block
+// the operator owns: it replaces the block it wrote before, and leaves api.yaml untouched
+// when an "intervals:" section was written by hand (two would make api.yaml invalid).
+// Appended to the seed script only when spec.manager.api.requestTimeoutSeconds is set, so
+// clusters that do not use it keep an unchanged pod template.
+const apiRequestTimeoutScript = `CONF="$DEST/api.yaml"
+touch "$CONF"
+awk '/^# BEGIN wazuh-operator intervals$/{skip=1} !skip{print} /^# END wazuh-operator intervals$/{skip=0}' "$CONF" > "$CONF.tmp"
+if grep -q '^intervals:' "$CONF.tmp"; then
+  rm -f "$CONF.tmp"
+  echo "WARNING: api.yaml already has an intervals: section, request_timeout left unmanaged"
+else
+  printf '# BEGIN wazuh-operator intervals\nintervals:\n  request_timeout: %d\n# END wazuh-operator intervals\n' >> "$CONF.tmp"
+  mv "$CONF.tmp" "$CONF"
+  chown 999:999 "$CONF"
+  echo "Set the Wazuh API request_timeout to %d s"
+fi
+`
 
 // seedDefaultsPaths are the PVC-backed directories whose image defaults the Wazuh
 // entrypoint would seed on an empty volume (mount_permanent_data), excluding the API

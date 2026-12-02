@@ -246,7 +246,7 @@ func (b *ManagerStatefulSetBuilder) Build() *appsv1.StatefulSet {
 		initContainers = append(initContainers, mig)
 	}
 	initContainers = append(initContainers,
-		buildSeedAPIConfigInitContainer(image),
+		buildSeedAPIConfigInitContainer(image, b.apiRequestTimeout),
 		b.buildSeedDefaultsInitContainer(image),
 		b.buildInitContainer(),
 	)

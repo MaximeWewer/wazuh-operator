@@ -205,6 +205,7 @@ Configuration for safe scale-down operations. See [Drain Strategy](features/drai
 | `image`                       | [ImageSpec](#imagespec)                       | No       | -       | Image override                   |
 | `clusterKeySecretRef`         | SecretKeySelector                             | No       | -       | Cluster key secret               |
 | `apiCredentials`              | [CredentialsSecretRef](#credentialssecretref) | No       | -       | API credentials                  |
+| `api`                         | [WazuhAPIServerSpec](#wazuhapiserverspec)     | No       | -       | Wazuh API server settings        |
 | `authdPasswordSecretRef`      | SecretKeySelector                             | No       | -       | Authd password                   |
 | `filebeatSSLVerificationMode` | string                                        | No       | `full`  | SSL mode (full/none/certificate) |
 | `config`                      | [WazuhConfigSpec](#wazuhconfigspec)           | No       | -       | OSSEC configuration              |
@@ -212,6 +213,25 @@ Configuration for safe scale-down operations. See [Drain Strategy](features/drai
 | `agentPurge`                  | [AgentPurgeSpec](#agentpurgespec)             | No       | -       | Stale-agent purge CronJob        |
 | `master`                      | [MasterSpec](#masterspec)                     | **Yes**  | -       | Master node config               |
 | `workers`                     | [WorkerSpec](#workerspec)                     | **Yes**  | -       | Worker nodes config              |
+
+### WazuhAPIServerSpec
+
+Settings the operator writes to the Wazuh API `api.yaml` on every manager node (master and workers), at pod start, through the `seed-api-config` init container. `api.yaml` lives on the manager PVC: without this field it keeps the image defaults it was seeded with.
+
+| Field                   | Type  | Required | Default | Description                                                                                       |
+| ----------------------- | ----- | -------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `requestTimeoutSeconds` | int32 | No       | -       | API `intervals.request_timeout` (5 to 25 s; Wazuh default 10). Changing it rolls the manager pods |
+
+Before installing a WazuhRule or WazuhDecoder, the operator asks the master API to validate the configuration, which loads the whole ruleset. On a large ruleset this can exceed the 10 s default and the API answers error 3021 ("Timeout executing API request"): the CR then stays `Pending` and is retried, it is not marked `Failed`. Raise `requestTimeoutSeconds` when the operator logs these timeouts repeatedly. The value is capped at 25 s, under the operator's own 30 s API client timeout.
+
+The operator owns a `# BEGIN wazuh-operator intervals` block in `api.yaml`. If `api.yaml` already has an `intervals:` section written by hand, it is left untouched and the init container logs a warning.
+
+```yaml
+spec:
+  manager:
+    api:
+      requestTimeoutSeconds: 20
+```
 
 ### LogRotationSpec
 

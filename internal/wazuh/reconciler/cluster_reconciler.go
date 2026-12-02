@@ -647,6 +647,7 @@ func (r *ClusterReconciler) reconcileMasterNonBlocking(ctx context.Context, clus
 	if len(imagePullSecrets) > 0 {
 		stsBuilder.WithImagePullSecrets(imagePullSecrets)
 	}
+	stsBuilder.WithAPIRequestTimeout(apiRequestTimeout(cluster))
 	if len(env) > 0 {
 		stsBuilder.WithEnv(env)
 	}
@@ -1365,6 +1366,7 @@ func (r *ClusterReconciler) reconcileWorkersNonBlocking(ctx context.Context, clu
 	if len(workerImagePullSecrets) > 0 {
 		stsBuilder.WithImagePullSecrets(workerImagePullSecrets)
 	}
+	stsBuilder.WithAPIRequestTimeout(apiRequestTimeout(cluster))
 	if len(workerEnv) > 0 {
 		stsBuilder.WithEnv(workerEnv)
 	}
@@ -3709,4 +3711,13 @@ func (r *ClusterReconciler) reconcileWorkerHPA(ctx context.Context, cluster *waz
 	}
 
 	return nil
+}
+
+// apiRequestTimeout returns the Wazuh API request_timeout the manager pods write to
+// api.yaml (spec.manager.api.requestTimeoutSeconds), 0 when api.yaml is left as it is.
+func apiRequestTimeout(cluster *wazuhv1.WazuhCluster) int32 {
+	if cluster.Spec.Manager == nil || cluster.Spec.Manager.API == nil || cluster.Spec.Manager.API.RequestTimeoutSeconds == nil {
+		return 0
+	}
+	return *cluster.Spec.Manager.API.RequestTimeoutSeconds
 }
