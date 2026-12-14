@@ -403,3 +403,78 @@ func TestReloadRulesetInitFetchUnreachable(t *testing.T) {
 		t.Errorf("annotations %v: want the old state, pending", a)
 	}
 }
+
+// TestFetchListContentReusesTheReconcileFetch asserts the in-place update serves the
+// content the reconcile fetched (its status hash) without fetching the source again, and
+// fetches again only when the status hash describes other content.
+func TestFetchListContentReusesTheReconcileFetch(t *testing.T) {
+	hits := 0
+	feed := "a.example\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		_, _ = w.Write([]byte(feed))
+	}))
+	defer srv.Close()
+	scheme := runtime.NewScheme()
+	_ = wazuhv1.AddToScheme(scheme)
+	list := &wazuhv1.WazuhCDBList{ObjectMeta: metav1.ObjectMeta{Name: "d", Namespace: "lists"},
+		Spec: wazuhv1.WazuhCDBListSpec{ListName: "d", Format: wazuhv1.CDBListFormatKeyList, Source: &wazuhv1.CDBListSource{URL: srv.URL}}}
+	r := &CDBListReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(list).Build(), HTTPClient: srv.Client()}
+	converted := r.formatRaw(feed, wazuhv1.CDBListFormatKeyList, 0)
+	r.fetched.Store("lists/d", &fetchedList{hash: computeCDBListHash(converted), content: converted})
+
+	got, err := r.FetchListContent(context.Background(), "lists", "d", computeCDBListHash(converted))
+	if err != nil || got != converted || hits != 0 {
+		t.Fatalf("got %q, %v after %d fetch(es); want the kept content, no fetch", got, err, hits)
+	}
+	feed = "b.example\n"
+	newer := r.formatRaw(feed, wazuhv1.CDBListFormatKeyList, 0)
+	got, err = r.FetchListContent(context.Background(), "lists", "d", computeCDBListHash(newer))
+	if err != nil || got != newer || hits != 1 {
+		t.Fatalf("got %q, %v after %d fetch(es); want the new content, one fetch", got, err, hits)
+	}
+}
+
+// TestFetchListContentRefusesTruncatedOrOversized asserts a source over the fetch limit,
+// or content over the Wazuh API upload limit, is never uploaded.
+func TestFetchListContentRefusesTruncatedOrOversized(t *testing.T) {
+	r := &CDBListReconciler{}
+	r.fetched.Store("lists/cut", &fetchedList{hash: "h", content: "a:\n", truncated: true})
+	r.fetched.Store("lists/big", &fetchedList{hash: "h", content: string(make([]byte, cdbListAPIUploadMaxBytes+1))})
+	for _, name := range []string{"cut", "big"} {
+		if _, err := r.FetchListContent(context.Background(), "lists", name, "h"); !errors.Is(err, errCDBListTooLargeForAPI) {
+			t.Errorf("%s: err = %v, want errCDBListTooLargeForAPI", name, err)
+		}
+	}
+}
+
+// TestFetchReportsTruncation asserts fetch reads at most cdbListFetchMaxBytes and says so.
+func TestFetchReportsTruncation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(make([]byte, cdbListFetchMaxBytes+10))
+	}))
+	defer srv.Close()
+	r := &CDBListReconciler{HTTPClient: srv.Client()}
+	body, truncated, err := r.fetch(context.Background(), &wazuhv1.WazuhCDBList{Spec: wazuhv1.WazuhCDBListSpec{Source: &wazuhv1.CDBListSource{URL: srv.URL}}})
+	if err != nil || !truncated || len(body) != cdbListFetchMaxBytes {
+		t.Fatalf("len %d, truncated %v, err %v; want %d bytes, truncated", len(body), truncated, err, cdbListFetchMaxBytes)
+	}
+}
+
+// TestReloadRulesetSkipsListTooLargeForAPI asserts a list the API cannot take whole is left
+// as the pods fetched it without holding back the reload of the other content.
+func TestReloadRulesetSkipsListTooLargeForAPI(t *testing.T) {
+	r, sts := newReloadFixture(t, map[string]string{constants.AnnotationRulesetContentHash: "old"}, map[string]string{"a": "1:new\n"})
+	r.CDBListReconciler = &CDBListReconciler{}
+	r.CDBListReconciler.fetched.Store("lists/big", &fetchedList{hash: "hb", content: "x:\n", truncated: true})
+	files := rulesetFiles(nil, nil, []CDBListConfigMapInfo{cdbInfo("a", "1:new\n"),
+		{FileName: "big", Mode: cdbDeliveryInitFetch, ContentHash: "hb", ListCRName: "big", ListCRNamespace: "lists"}})
+	api := &fakeReloadAPI{files: map[string]string{"lists/a": "1:old\n", "lists/big": "start:\n"}, synced: true}
+	cluster := &wazuhv1.WazuhCluster{ObjectMeta: metav1.ObjectMeta{Namespace: "ns"}, Spec: wazuhv1.WazuhClusterSpec{Version: "4.14.7"}}
+	if err := r.reloadRuleset(context.Background(), cluster, sts, api, files, rulesetContentHash(files), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.uploads) != 1 || api.uploads[0] != "lists/a" || api.reloads != 1 || api.files["lists/big"] != "start:\n" {
+		t.Errorf("uploads %v, reloads %d, big %q: want only lists/a uploaded, one reload, big untouched", api.uploads, api.reloads, api.files["lists/big"])
+	}
+}

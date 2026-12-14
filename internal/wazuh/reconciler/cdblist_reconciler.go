@@ -28,6 +28,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -73,7 +74,29 @@ const (
 
 	// cdbListFetchTimeout bounds the HTTP GET when fetching remote list content.
 	cdbListFetchTimeout = 30 * time.Second
+
+	// cdbListFetchMaxBytes caps the body the operator reads from a list source. A longer
+	// source is still delivered whole at pod start by the cdb-fetch init container (curl),
+	// but the operator never uploads its truncated copy.
+	cdbListFetchMaxBytes = 10 << 20
+
+	// cdbListAPIUploadMaxBytes is the Wazuh API default max_upload_size: a list over it is
+	// refreshed at the next pod start only.
+	cdbListAPIUploadMaxBytes = 10 << 20
 )
+
+// errCDBListTooLargeForAPI reports an init-fetch list the operator cannot upload whole
+// through the Wazuh API (source over cdbListFetchMaxBytes, or content over
+// cdbListAPIUploadMaxBytes): it keeps the content of the last pod start.
+var errCDBListTooLargeForAPI = errors.New("cdb list too large to update through the Wazuh API")
+
+// fetchedList is the converted content of an init-fetch list, kept from its last fetch so
+// the in-place update serves what the status hash describes without fetching it again.
+type fetchedList struct {
+	hash      string
+	content   string
+	truncated bool // the source exceeded cdbListFetchMaxBytes
+}
 
 // errCDBListRefreshSkipped signals that resolveContent intentionally skipped re-fetching a
 // URL source that is not due for refresh and has no operator-delivered content to reuse
@@ -87,6 +110,10 @@ type CDBListReconciler struct {
 	Recorder   record.EventRecorder
 	Validator  *validation.CDBListValidator
 	HTTPClient *http.Client
+
+	// fetched holds the last fetched content of the init-fetch lists, keyed by
+	// "<namespace>/<name>" (see FetchListContent).
+	fetched sync.Map
 }
 
 // NewCDBListReconciler creates a new CDBListReconciler.
@@ -263,11 +290,19 @@ func (r *CDBListReconciler) resolveContent(ctx context.Context, list *wazuhv1.Wa
 			// controller, and hammer the upstream feed.
 			return "", false, errCDBListRefreshSkipped
 		}
-		raw, err := r.fetch(ctx, list)
+		raw, truncated, err := r.fetch(ctx, list)
 		if err != nil {
 			return "", false, err
 		}
-		return r.formatRaw(raw, list.Spec.Format, list.Spec.SkipLines), true, nil
+		content := r.formatRaw(raw, list.Spec.Format, list.Spec.SkipLines)
+		if truncated {
+			logf.FromContext(ctx).Info("CDB list source exceeds the operator fetch limit; the status describes its first bytes only and the list is refreshed at pod start only",
+				"list", list.Name, "limitBytes", cdbListFetchMaxBytes)
+		}
+		if len(content) > constants.CDBConfigMapMaxBytes {
+			r.fetched.Store(list.Namespace+"/"+list.Name, &fetchedList{hash: computeCDBListHash(content), content: content, truncated: truncated})
+		}
+		return content, true, nil
 	}
 
 	return "", false, fmt.Errorf("no content source configured")
@@ -325,22 +360,35 @@ func (r *CDBListReconciler) shouldRefetch(list *wazuhv1.WazuhCDBList) bool {
 	return time.Since(list.Status.LastFetchTime.Time) >= interval
 }
 
-// FetchListContent fetches the source URL of a WazuhCDBList and converts it like the
-// reconcile and the cdb-fetch init container do: the content an init-fetch list holds
-// after a pod start. Used to update such a list in place through the Wazuh API.
-func (r *CDBListReconciler) FetchListContent(ctx context.Context, namespace, name string) (string, error) {
-	list := &wazuhv1.WazuhCDBList{}
-	if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, list); err != nil {
-		return "", fmt.Errorf("failed to get WazuhCDBList %s/%s: %w", namespace, name, err)
+// FetchListContent returns the content of an init-fetch list, converted like the reconcile
+// and the cdb-fetch init container do: the content kept from the reconcile fetch when it
+// matches wantHash (the status hash), otherwise a new fetch of the source. Used to update
+// such a list in place through the Wazuh API; errCDBListTooLargeForAPI when it cannot be
+// uploaded whole.
+func (r *CDBListReconciler) FetchListContent(ctx context.Context, namespace, name, wantHash string) (string, error) {
+	key := namespace + "/" + name
+	cached, ok := r.fetched.Load(key)
+	entry, _ := cached.(*fetchedList)
+	if !ok || entry.hash != wantHash {
+		list := &wazuhv1.WazuhCDBList{}
+		if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, list); err != nil {
+			return "", fmt.Errorf("failed to get WazuhCDBList %s/%s: %w", namespace, name, err)
+		}
+		if list.Spec.Source == nil {
+			return "", fmt.Errorf("WazuhCDBList %s/%s has no source URL", namespace, name)
+		}
+		raw, truncated, err := r.fetch(ctx, list)
+		if err != nil {
+			return "", err
+		}
+		content := r.formatRaw(raw, list.Spec.Format, list.Spec.SkipLines)
+		entry = &fetchedList{hash: computeCDBListHash(content), content: content, truncated: truncated}
+		r.fetched.Store(key, entry)
 	}
-	if list.Spec.Source == nil {
-		return "", fmt.Errorf("WazuhCDBList %s/%s has no source URL", namespace, name)
+	if entry.truncated || len(entry.content) > cdbListAPIUploadMaxBytes {
+		return "", errCDBListTooLargeForAPI
 	}
-	raw, err := r.fetch(ctx, list)
-	if err != nil {
-		return "", err
-	}
-	return r.formatRaw(raw, list.Spec.Format, list.Spec.SkipLines), nil
+	return entry.content, nil
 }
 
 // readExistingContent returns the stored list content from the first target ConfigMap.
@@ -359,25 +407,26 @@ func (r *CDBListReconciler) readExistingContent(ctx context.Context, list *wazuh
 }
 
 // fetch performs the HTTP GET for a URL source, applying optional headers and TLS settings.
-func (r *CDBListReconciler) fetch(ctx context.Context, list *wazuhv1.WazuhCDBList) (string, error) {
+// It reads at most cdbListFetchMaxBytes and reports whether the source was longer.
+func (r *CDBListReconciler) fetch(ctx context.Context, list *wazuhv1.WazuhCDBList) (string, bool, error) {
 	src := list.Spec.Source
 	reqCtx, cancel := context.WithTimeout(ctx, cdbListFetchTimeout)
 	defer cancel()
 
 	url, err := r.resolveURL(ctx, list)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	// Errors name src.URL, the template: the resolved URL may carry a credential.
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, http.NoBody)
 	if err != nil {
-		return "", fmt.Errorf("failed to build request for %s: %w", src.URL, err)
+		return "", false, fmt.Errorf("failed to build request for %s: %w", src.URL, err)
 	}
 
 	if src.HeadersSecretRef != nil {
 		headers, err := r.resolveHeaders(ctx, list.Namespace, src.HeadersSecretRef)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		for k, v := range headers {
 			req.Header.Set(k, v)
@@ -387,20 +436,23 @@ func (r *CDBListReconciler) fetch(ctx context.Context, list *wazuhv1.WazuhCDBLis
 	httpClient := r.httpClientFor(src.InsecureSkipVerify)
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("failed to fetch %s: %w", src.URL, err)
+		return "", false, fmt.Errorf("failed to fetch %s: %w", src.URL, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("fetch %s returned status %d", src.URL, resp.StatusCode)
+		return "", false, fmt.Errorf("fetch %s returned status %d", src.URL, resp.StatusCode)
 	}
 
-	// Cap the body to a sane size to avoid unbounded memory use (10 MiB).
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	// Cap the body to a sane size to avoid unbounded memory use.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, cdbListFetchMaxBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("failed to read body from %s: %w", src.URL, err)
+		return "", false, fmt.Errorf("failed to read body from %s: %w", src.URL, err)
 	}
-	return string(body), nil
+	if len(body) > cdbListFetchMaxBytes {
+		return string(body[:cdbListFetchMaxBytes]), true, nil
+	}
+	return string(body), false, nil
 }
 
 // urlPlaceholder matches a ${KEY} placeholder of a source URL.

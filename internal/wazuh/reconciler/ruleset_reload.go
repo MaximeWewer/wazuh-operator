@@ -264,7 +264,12 @@ func (r *ClusterReconciler) syncRulesetFiles(ctx context.Context, cluster *wazuh
 				stale = append(stale, name)
 				continue
 			}
-			fresh, ferr := r.CDBListReconciler.FetchListContent(ctx, f.ListCRNamespace, f.ListCRName)
+			fresh, ferr := r.CDBListReconciler.FetchListContent(ctx, f.ListCRNamespace, f.ListCRName, f.ContentHash)
+			if errors.Is(ferr, errCDBListTooLargeForAPI) {
+				// Not uploadable whole: the nodes keep the content of their last pod start.
+				log.V(1).Info("CDB list too large to update through the Wazuh API, refreshed at pod start only", "file", name)
+				continue
+			}
 			if ferr != nil {
 				log.Info("Cannot fetch the content of a CDB list", "file", name, "error", ferr.Error())
 				stale = append(stale, name)
