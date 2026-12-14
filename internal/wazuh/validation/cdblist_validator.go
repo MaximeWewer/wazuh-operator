@@ -55,9 +55,19 @@ var imageManagedCDBLists = map[string]struct{}{
 // Validate performs validation of a WazuhCDBList.
 func (v *CDBListValidator) Validate(ctx context.Context, list *wazuhv1.WazuhCDBList) *ValidationResult {
 	result := &ValidationResult{Valid: true, Errors: []string{}}
+	validateCDBListName(result, list.Spec.ListName)
+	validateCDBListSources(result, list)
+	validateCDBListEntries(result, list)
+	if src := list.Spec.Source; src != nil {
+		if !strings.HasPrefix(src.URL, "http://") && !strings.HasPrefix(src.URL, "https://") {
+			result.addError(fmt.Sprintf("source.url '%s' must start with http:// or https://", src.URL))
+		}
+	}
+	return result
+}
 
-	// List name must be a safe filename.
-	name := list.Spec.ListName
+// validateCDBListName checks the list name is a safe filename the image does not manage.
+func validateCDBListName(result *ValidationResult, name string) {
 	switch {
 	case name == "":
 		result.addError("listName cannot be empty")
@@ -71,8 +81,10 @@ func (v *CDBListValidator) Validate(ctx context.Context, list *wazuhv1.WazuhCDBL
 			"etc/lists/%s on every start, overwriting the list; choose another name (e.g. '%s-custom') "+
 			"and reference it from your rules", name, name, name))
 	}
+}
 
-	// Exactly one content source must be provided.
+// validateCDBListSources checks exactly one content source is set.
+func validateCDBListSources(result *ValidationResult, list *wazuhv1.WazuhCDBList) {
 	sources := 0
 	if len(list.Spec.Entries) > 0 {
 		sources++
@@ -91,8 +103,11 @@ func (v *CDBListValidator) Validate(ctx context.Context, list *wazuhv1.WazuhCDBL
 	default:
 		result.addError("entries, content, and source are mutually exclusive: set exactly one")
 	}
+}
 
-	// Validate static entries.
+// validateCDBListEntries checks the static entries, and that format and skipLines, which
+// apply only to raw content or a source, are not set with them.
+func validateCDBListEntries(result *ValidationResult, list *wazuhv1.WazuhCDBList) {
 	for i, e := range list.Spec.Entries {
 		if strings.TrimSpace(e.Key) == "" {
 			result.addError(fmt.Sprintf("entries[%d].key cannot be empty", i))
@@ -105,8 +120,6 @@ func (v *CDBListValidator) Validate(ctx context.Context, list *wazuhv1.WazuhCDBL
 			result.addError(fmt.Sprintf("entries[%d].value must not contain newlines", i))
 		}
 	}
-
-	// Format and skipLines apply only to raw content/source, not structured entries.
 	if len(list.Spec.Entries) > 0 {
 		if list.Spec.Format != "" && list.Spec.Format != wazuhv1.CDBListFormatCDB {
 			result.addError(fmt.Sprintf("format '%s' cannot be used with entries; use content or source", list.Spec.Format))
@@ -115,15 +128,6 @@ func (v *CDBListValidator) Validate(ctx context.Context, list *wazuhv1.WazuhCDBL
 			result.addError("skipLines cannot be used with entries; use content or source")
 		}
 	}
-
-	// Validate source URL scheme.
-	if src := list.Spec.Source; src != nil {
-		if !strings.HasPrefix(src.URL, "http://") && !strings.HasPrefix(src.URL, "https://") {
-			result.addError(fmt.Sprintf("source.url '%s' must start with http:// or https://", src.URL))
-		}
-	}
-
-	return result
 }
 
 // addError records a validation error and marks the result invalid.

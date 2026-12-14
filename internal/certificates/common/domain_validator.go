@@ -141,13 +141,12 @@ func RequiresDomainRegeneration(cert *x509.Certificate, secretName, namespace st
 func ExtractDomainFromSAN(san string) (string, bool) {
 	// Find the LAST occurrence of ".svc." to handle edge cases
 	// where the service name might contain "svc"
-	lastIdx := strings.LastIndex(san, ".svc.")
-	if lastIdx == -1 {
+	_, domain, found := strings.CutLast(san, ".svc.")
+	if !found {
 		return "", false
 	}
 
-	// Extract domain after ".svc."
-	domain := san[lastIdx+5:] // 5 = len(".svc.")
+	// The domain is what follows ".svc."
 	if domain == "" {
 		return "", false
 	}

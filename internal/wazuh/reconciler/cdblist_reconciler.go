@@ -670,8 +670,8 @@ func cdbListConfigMapName(crNamespace, crName string) string {
 // For a top-level list this equals listName; for "malicious-ioc/malicious-ip" it is
 // "malicious-ip". The file is still mounted at /var/ossec/etc/lists/<listName>.
 func cdbListDataKey(listName string) string {
-	if i := strings.LastIndex(listName, "/"); i >= 0 {
-		return listName[i+1:]
+	if _, base, found := strings.CutLast(listName, "/"); found {
+		return base
 	}
 	return listName
 }

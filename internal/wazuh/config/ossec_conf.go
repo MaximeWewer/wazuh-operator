@@ -615,8 +615,8 @@ func MergeConfigs(baseConfig, extraConfig string) string {
 
 	// Find the closing </ossec_config> tag and insert extra config before it
 	closingTag := "</ossec_config>"
-	if idx := strings.LastIndex(baseConfig, closingTag); idx != -1 {
-		return baseConfig[:idx] + "\n" + strings.TrimSpace(extraConfig) + "\n" + closingTag
+	if before, _, found := strings.CutLast(baseConfig, closingTag); found {
+		return before + "\n" + strings.TrimSpace(extraConfig) + "\n" + closingTag
 	}
 	return baseConfig + "\n" + extraConfig
 }
