@@ -188,6 +188,12 @@ spec:
                       Omit or set to "0" to fetch once (re-fetch only when the CR spec changes).
                       Format is a Go duration string, e.g. "1h", "30m".
                     type: string
+                  timeout:
+                    description: |-
+                      Timeout bounds each GET of the URL by the operator, e.g. "2m" for a source that is
+                      slow to export a large list. Omit for the 30s default; at most 10m. The init
+                      container fetch at pod start keeps its own 10m bound. Changing it restarts nothing.
+                    type: string
                   url:
                     description: URL to fetch the list content from (http or https).
                     pattern: ^https?://.+

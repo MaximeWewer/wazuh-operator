@@ -536,6 +536,11 @@ func (in *CDBListSource) DeepCopyInto(out *CDBListSource) {
 		*out = new(metav1.Duration)
 		**out = **in
 	}
+	if in.Timeout != nil {
+		in, out := &in.Timeout, &out.Timeout
+		*out = new(metav1.Duration)
+		**out = **in
+	}
 	if in.HeadersSecretRef != nil {
 		in, out := &in.HeadersSecretRef, &out.HeadersSecretRef
 		*out = new(SecretReference)

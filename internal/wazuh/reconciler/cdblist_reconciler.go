@@ -72,7 +72,8 @@ const (
 	// defaultCDBListRefreshInterval is used when a source has no explicit interval.
 	defaultCDBListRefreshInterval = time.Hour
 
-	// cdbListFetchTimeout bounds the HTTP GET when fetching remote list content.
+	// cdbListFetchTimeout bounds the HTTP GET when fetching remote list content and the
+	// source sets no timeout of its own.
 	cdbListFetchTimeout = 30 * time.Second
 
 	// cdbListFetchMaxBytes caps the body the operator reads from a list source. A longer
@@ -410,7 +411,7 @@ func (r *CDBListReconciler) readExistingContent(ctx context.Context, list *wazuh
 // It reads at most cdbListFetchMaxBytes and reports whether the source was longer.
 func (r *CDBListReconciler) fetch(ctx context.Context, list *wazuhv1.WazuhCDBList) (string, bool, error) {
 	src := list.Spec.Source
-	reqCtx, cancel := context.WithTimeout(ctx, cdbListFetchTimeout)
+	reqCtx, cancel := context.WithTimeout(ctx, fetchTimeout(src))
 	defer cancel()
 
 	url, err := r.resolveURL(ctx, list)
@@ -518,7 +519,8 @@ func (r *CDBListReconciler) resolveHeaders(ctx context.Context, crNamespace stri
 	return r.readSecretKeys(ctx, crNamespace, ref, "headers")
 }
 
-// httpClientFor returns an HTTP client honoring the insecure TLS setting.
+// httpClientFor returns an HTTP client honoring the insecure TLS setting. It sets no
+// timeout of its own: the request context bounds the whole GET with fetchTimeout.
 func (r *CDBListReconciler) httpClientFor(insecure bool) *http.Client {
 	if r.HTTPClient != nil && !insecure {
 		return r.HTTPClient
@@ -527,7 +529,16 @@ func (r *CDBListReconciler) httpClientFor(insecure bool) *http.Client {
 	if insecure {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // #nosec G402 - opt-in per source
 	}
-	return &http.Client{Timeout: cdbListFetchTimeout, Transport: transport}
+	return &http.Client{Transport: transport}
+}
+
+// fetchTimeout returns the bound of one GET of the source: its timeout when set, else
+// cdbListFetchTimeout.
+func fetchTimeout(src *wazuhv1.CDBListSource) time.Duration {
+	if src == nil || src.Timeout == nil || src.Timeout.Duration <= 0 {
+		return cdbListFetchTimeout
+	}
+	return src.Timeout.Duration
 }
 
 // refreshInterval returns the effective periodic refresh interval for a URL source.

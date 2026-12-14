@@ -1776,11 +1776,12 @@ The `format` field selects the converter applied to raw `content`/`source` text.
 | -------------------- | --------------- | -------- | ------- | --------------------------------------------------------------------------- |
 | `url`                | string          | **Yes**  | -       | http/https URL to fetch; may contain `${KEY}` placeholders resolved from `urlSecretRef` |
 | `refreshInterval`    | Duration        | No       | `1h`    | Re-fetch cadence (e.g. `30m`, `6h`); `0` = fetch once, re-fetch on spec change |
+| `timeout`            | Duration        | No       | `30s`   | Bound of each GET by the operator (e.g. `2m` for a source slow to export a large list); at most `10m`. The pod start fetch keeps its own 10m bound. Changing it restarts no pod |
 | `insecureSkipVerify` | bool            | No       | `false` | Skip TLS verification for https URLs                                        |
 | `headersSecretRef`   | SecretReference | No       | -       | Secret whose key/value pairs are sent as HTTP request headers (e.g. `Authorization`) |
 | `urlSecretRef`       | SecretReference | No       | -       | Secret whose keys replace the `${KEY}` placeholders of `url` (e.g. a credential the feed expects in the path); with `key`, only that key |
 
-A list over the ConfigMap size limit is fetched at pod startup: the `cdb-download` init container (manager image) downloads it with `curl`, which verifies TLS certificates unless `insecureSkipVerify` is set and sends the `headersSecretRef` headers, then the `cdb-fetch` init container converts it. The resolved URL and headers are stored in the `<cluster>-cdb-fetch` Secret, never in the pod spec, the CR status or the logs. A failed download keeps the list file from the previous start. Between pod starts, a content change of the source is uploaded through the Wazuh API and loaded with a ruleset reload (see above); an unreachable source leaves the list as it is and is retried.
+A list over the ConfigMap size limit is fetched at pod startup: the `cdb-download` init container (manager image) downloads it with `curl`, which verifies TLS certificates unless `insecureSkipVerify` is set and sends the `headersSecretRef` headers, then the `cdb-fetch` init container converts it. The resolved URL and headers are stored in the `<cluster>-cdb-fetch` Secret, never in the pod spec, the CR status or the logs. A failed download keeps the list file from the previous start. Between pod starts, a content change of the source is uploaded through the Wazuh API and loaded with a ruleset reload (see above); an unreachable source, or one slower than `timeout`, leaves the list as it is and is retried.
 
 ```yaml
 # A feed that takes its API key in the URL path (as the abuse.ch exports do): keep the

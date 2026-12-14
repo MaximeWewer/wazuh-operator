@@ -18,7 +18,9 @@ package validation
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -68,5 +70,30 @@ func TestCDBListName_SubdirAndTraversal(t *testing.T) {
 				t.Errorf("listName %q: got valid=%v want %v (errors: %v)", tc.name, res.Valid, tc.valid, res.Errors)
 			}
 		})
+	}
+}
+
+func TestCDBListSourceTimeout(t *testing.T) {
+	cases := []struct {
+		timeout *metav1.Duration
+		valid   bool
+	}{
+		{nil, true},
+		{&metav1.Duration{Duration: 2 * time.Minute}, true},
+		{&metav1.Duration{Duration: 10 * time.Minute}, true},
+		{&metav1.Duration{Duration: 0}, false},
+		{&metav1.Duration{Duration: 11 * time.Minute}, false},
+	}
+	for _, c := range cases {
+		list := cdbList("misp-domains")
+		list.Spec.Entries = nil
+		list.Spec.Source = &wazuhv1.CDBListSource{URL: "https://misp.example/export", Timeout: c.timeout}
+		res := (&CDBListValidator{}).Validate(context.Background(), list)
+		if res.Valid != c.valid {
+			t.Errorf("timeout %v: valid %v, want %v (errors %v)", c.timeout, res.Valid, c.valid, res.Errors)
+		}
+		if !c.valid && !strings.Contains(strings.Join(res.Errors, " "), "source.timeout") {
+			t.Errorf("timeout %v: errors %v, want a source.timeout error", c.timeout, res.Errors)
+		}
 	}
 }

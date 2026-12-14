@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -52,6 +53,9 @@ var imageManagedCDBLists = map[string]struct{}{
 	"malicious-ioc/malware-hashes":    {},
 }
 
+// cdbListMaxFetchTimeout caps source.timeout at the max-time of the init container fetch.
+const cdbListMaxFetchTimeout = 10 * time.Minute
+
 // Validate performs validation of a WazuhCDBList.
 func (v *CDBListValidator) Validate(ctx context.Context, list *wazuhv1.WazuhCDBList) *ValidationResult {
 	result := &ValidationResult{Valid: true, Errors: []string{}}
@@ -61,6 +65,9 @@ func (v *CDBListValidator) Validate(ctx context.Context, list *wazuhv1.WazuhCDBL
 	if src := list.Spec.Source; src != nil {
 		if !strings.HasPrefix(src.URL, "http://") && !strings.HasPrefix(src.URL, "https://") {
 			result.addError(fmt.Sprintf("source.url '%s' must start with http:// or https://", src.URL))
+		}
+		if t := src.Timeout; t != nil && (t.Duration <= 0 || t.Duration > cdbListMaxFetchTimeout) {
+			result.addError(fmt.Sprintf("source.timeout '%s' must be greater than 0 and at most %s", t.Duration, cdbListMaxFetchTimeout))
 		}
 	}
 	return result

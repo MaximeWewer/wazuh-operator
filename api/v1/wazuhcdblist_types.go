@@ -66,6 +66,12 @@ type CDBListSource struct {
 	// +optional
 	RefreshInterval *metav1.Duration `json:"refreshInterval,omitempty"`
 
+	// Timeout bounds each GET of the URL by the operator, e.g. "2m" for a source that is
+	// slow to export a large list. Omit for the 30s default; at most 10m. The init
+	// container fetch at pod start keeps its own 10m bound. Changing it restarts nothing.
+	// +optional
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
+
 	// InsecureSkipVerify disables TLS certificate verification for https URLs.
 	// +optional
 	// +kubebuilder:default=false

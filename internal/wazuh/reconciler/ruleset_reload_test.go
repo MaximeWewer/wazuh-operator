@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -458,6 +459,32 @@ func TestFetchReportsTruncation(t *testing.T) {
 	body, truncated, err := r.fetch(context.Background(), &wazuhv1.WazuhCDBList{Spec: wazuhv1.WazuhCDBListSpec{Source: &wazuhv1.CDBListSource{URL: srv.URL}}})
 	if err != nil || !truncated || len(body) != cdbListFetchMaxBytes {
 		t.Fatalf("len %d, truncated %v, err %v; want %d bytes, truncated", len(body), truncated, err, cdbListFetchMaxBytes)
+	}
+}
+
+// TestFetchHonorsSourceTimeout asserts the source timeout bounds the GET: a source slower
+// than it fails, a longer timeout lets the same source through, and no timeout means 30s.
+func TestFetchHonorsSourceTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+		_, _ = w.Write([]byte("k:\n"))
+	}))
+	defer srv.Close()
+	r := &CDBListReconciler{HTTPClient: srv.Client()}
+	list := func(d time.Duration) *wazuhv1.WazuhCDBList {
+		return &wazuhv1.WazuhCDBList{Spec: wazuhv1.WazuhCDBListSpec{Source: &wazuhv1.CDBListSource{URL: srv.URL, Timeout: &metav1.Duration{Duration: d}}}}
+	}
+	if _, _, err := r.fetch(context.Background(), list(20*time.Millisecond)); err == nil || !strings.Contains(err.Error(), "deadline exceeded") {
+		t.Errorf("20ms timeout on a 200ms source: err %v, want a deadline exceeded", err)
+	}
+	if body, _, err := r.fetch(context.Background(), list(5*time.Second)); err != nil || body != "k:\n" {
+		t.Errorf("5s timeout: body %q, err %v; want the content", body, err)
+	}
+	if got := fetchTimeout(&wazuhv1.CDBListSource{}); got != cdbListFetchTimeout {
+		t.Errorf("default timeout %s, want %s", got, cdbListFetchTimeout)
+	}
+	if got := fetchTimeout(&wazuhv1.CDBListSource{Timeout: &metav1.Duration{Duration: 2 * time.Minute}}); got != 2*time.Minute {
+		t.Errorf("timeout %s, want 2m", got)
 	}
 }
 
