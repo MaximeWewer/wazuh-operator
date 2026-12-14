@@ -43,17 +43,28 @@ import (
 const rulesetReloadMaxWait = 5 * time.Minute
 
 // rulesetFile is a rule, decoder or CDB list file the operator updates in place on the
-// managers through the Wazuh API: its ConfigMap holds the content to serve.
+// managers through the Wazuh API: its ConfigMap holds the content to serve, or, for a CDB
+// list over the ConfigMap size limit (init-fetch), its WazuhCDBList source URL does.
 type rulesetFile struct {
 	Kind          adapters.RulesetKind
 	FileName      string // name under etc/<kind>
 	ConfigMapName string
 	Key           string // data key of the content in the ConfigMap
 	ContentHash   string
+	// ListCRName and ListCRNamespace name the WazuhCDBList of an init-fetch list, whose
+	// content the operator fetches from the source URL instead of a ConfigMap.
+	ListCRName      string
+	ListCRNamespace string
+}
+
+// fetched reports whether the file's content comes from a WazuhCDBList source URL.
+func (f rulesetFile) fetched() bool {
+	return f.ConfigMapName == "" && f.ListCRName != ""
 }
 
 // rulesetFiles returns the files of a cluster the Wazuh API updates in place: the rules,
-// the decoders, and the CDB lists directly under etc/lists (see apiUpdatableCDBList).
+// the decoders, and the CDB lists directly under etc/lists (see apiUpdatableCDBList),
+// init-fetch lists included.
 func rulesetFiles(rules []RuleConfigMapInfo, decoders []DecoderConfigMapInfo, lists []CDBListConfigMapInfo) []rulesetFile {
 	var files []rulesetFile
 	for _, r := range rules {
@@ -63,9 +74,15 @@ func rulesetFiles(rules []RuleConfigMapInfo, decoders []DecoderConfigMapInfo, li
 		files = append(files, rulesetFile{Kind: adapters.RulesetDecoders, FileName: d.FileName, ConfigMapName: d.ConfigMapName, Key: d.FileName, ContentHash: d.ContentHash})
 	}
 	for _, l := range lists {
-		if apiUpdatableCDBList(l) {
-			files = append(files, rulesetFile{Kind: adapters.RulesetLists, FileName: l.FileName, ConfigMapName: l.ConfigMapName, Key: l.Key, ContentHash: l.ContentHash})
+		if !apiUpdatableCDBList(l) {
+			continue
 		}
+		f := rulesetFile{Kind: adapters.RulesetLists, FileName: l.FileName, ConfigMapName: l.ConfigMapName, Key: l.Key, ContentHash: l.ContentHash}
+		if l.Mode == cdbDeliveryInitFetch {
+			f.ConfigMapName, f.Key = "", ""
+			f.ListCRName, f.ListCRNamespace = l.ListCRName, l.ListCRNamespace
+		}
+		files = append(files, f)
 	}
 	return files
 }
@@ -95,7 +112,8 @@ type rulesetReloadAPI interface {
 
 // reconcileRulesetReload makes the manager nodes load new content of the rules, decoders
 // and CDB lists the API updates in place (see rulesetFiles). The master gets the content of
-// their ConfigMaps (a rule or decoder is already there, written when it was validated) and
+// their ConfigMaps, or of the source URL for an init-fetch list (a rule or decoder is
+// already there, written when it was validated) and
 // the Wazuh cluster syncs it to the workers; once every node holds it, one
 // PUT /cluster/analysisd/reload (Wazuh 4.13+, no outage) or PUT /cluster/restart (restarts
 // the Wazuh daemons in place, seconds) loads it instead of recreating the pods. The master
@@ -225,7 +243,9 @@ func supportsAnalysisdReload(wazuhVersion string) bool {
 // whose content differs is uploaded, and the Wazuh cluster then syncs it to the workers.
 // The ConfigMap of a rule or decoder only holds content the managers accepted. Returns the
 // files still stale, e.g. while a CDB list ConfigMap lags behind its WazuhCDBList status.
-// Only an unavailable API is returned as an error.
+// An init-fetch list has no ConfigMap: its source is fetched again and converted like at
+// pod start; the source may have moved on since the status hash, its newest content is
+// served then. Only an unavailable API is returned as an error.
 func (r *ClusterReconciler) syncRulesetFiles(ctx context.Context, cluster *wazuhv1.WazuhCluster, api rulesetReloadAPI, files []rulesetFile) ([]string, error) {
 	log := logf.FromContext(ctx)
 	var stale []string
@@ -238,16 +258,35 @@ func (r *ClusterReconciler) syncRulesetFiles(ctx context.Context, cluster *wazuh
 		if err == nil && computeCDBListHash(served) == f.ContentHash {
 			continue
 		}
-		cm := &corev1.ConfigMap{}
-		if err := r.Get(ctx, types.NamespacedName{Name: f.ConfigMapName, Namespace: cluster.Namespace}, cm); err != nil {
-			log.V(1).Info("Cannot read the ConfigMap of a ruleset file", "file", name, "error", err.Error())
-			stale = append(stale, name)
-			continue
-		}
-		content, ok := cm.Data[f.Key]
-		if !ok || computeCDBListHash(content) != f.ContentHash {
-			stale = append(stale, name)
-			continue
+		var content string
+		if f.fetched() {
+			if r.CDBListReconciler == nil {
+				stale = append(stale, name)
+				continue
+			}
+			fresh, ferr := r.CDBListReconciler.FetchListContent(ctx, f.ListCRNamespace, f.ListCRName)
+			if ferr != nil {
+				log.Info("Cannot fetch the content of a CDB list", "file", name, "error", ferr.Error())
+				stale = append(stale, name)
+				continue
+			}
+			if err == nil && computeCDBListHash(served) == computeCDBListHash(fresh) {
+				continue
+			}
+			content = fresh
+		} else {
+			cm := &corev1.ConfigMap{}
+			if err := r.Get(ctx, types.NamespacedName{Name: f.ConfigMapName, Namespace: cluster.Namespace}, cm); err != nil {
+				log.V(1).Info("Cannot read the ConfigMap of a ruleset file", "file", name, "error", err.Error())
+				stale = append(stale, name)
+				continue
+			}
+			var ok bool
+			content, ok = cm.Data[f.Key]
+			if !ok || computeCDBListHash(content) != f.ContentHash {
+				stale = append(stale, name)
+				continue
+			}
 		}
 		if err := api.UploadRulesetFile(ctx, f.Kind, f.FileName, content); err != nil {
 			if IsAPIUnavailable(err) {
@@ -263,10 +302,11 @@ func (r *ClusterReconciler) syncRulesetFiles(ctx context.Context, cluster *wazuh
 }
 
 // apiUpdatableCDBList reports whether a list is updated in place through the Wazuh API:
-// ConfigMap-delivered and directly under etc/lists (PUT /lists/files cannot write into a
-// subdirectory, so a change to such a list rolls the manager pods instead).
+// directly under etc/lists (PUT /lists/files cannot write into a subdirectory, so a change
+// to such a list rolls the manager pods instead, or waits for the next pod start for an
+// init-fetch list).
 func apiUpdatableCDBList(info CDBListConfigMapInfo) bool {
-	return info.Mode == cdbDeliveryConfigMap && !strings.Contains(info.FileName, "/")
+	return (info.Mode == cdbDeliveryConfigMap || info.Mode == cdbDeliveryInitFetch) && !strings.Contains(info.FileName, "/")
 }
 
 // patchRulesetReloadState records on the master StatefulSet the ruleset content hash the

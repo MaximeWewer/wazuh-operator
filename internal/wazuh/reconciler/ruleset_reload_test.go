@@ -20,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -112,14 +114,20 @@ func reloadAnnotations(t *testing.T, r *ClusterReconciler, sts *appsv1.StatefulS
 
 func TestRulesetContentHash(t *testing.T) {
 	a, b := cdbInfo("a", "1:x\n"), cdbInfo("b", "2:y\n")
-	fetched := CDBListConfigMapInfo{FileName: "big", Mode: cdbDeliveryInitFetch}
+	fetched := CDBListConfigMapInfo{FileName: "big", Mode: cdbDeliveryInitFetch, ContentHash: computeCDBListHash("k:\n"), ListCRName: "big", ListCRNamespace: "ns"}
+	fetchedSub := CDBListConfigMapInfo{FileName: "dir/big", Mode: cdbDeliveryInitFetch, ContentHash: computeCDBListHash("k:\n")}
 	rule := RuleConfigMapInfo{ConfigMapName: "cm-r", FileName: "r.xml", ContentHash: computeContentHash("<group/>")}
 	decoder := DecoderConfigMapInfo{ConfigMapName: "cm-d", FileName: "d.xml", ContentHash: computeContentHash("<decoder/>")}
 	hash := func(rules []RuleConfigMapInfo, decoders []DecoderConfigMapInfo, lists ...CDBListConfigMapInfo) string {
 		return rulesetContentHash(rulesetFiles(rules, decoders, lists))
 	}
-	if hash(nil, nil, a, b, fetched) != hash(nil, nil, b, a) {
-		t.Error("hash depends on the order or on init-fetch lists")
+	if hash(nil, nil, a, b, fetched) != hash(nil, nil, fetched, b, a) {
+		t.Error("hash depends on the order")
+	}
+	changedFetch := fetched
+	changedFetch.ContentHash = computeCDBListHash("k2:\n")
+	if hash(nil, nil, a, fetched) == hash(nil, nil, a, changedFetch) {
+		t.Error("hash ignores an init-fetch list content change")
 	}
 	if hash(nil, nil, a, b) == hash(nil, nil, a, cdbInfo("b", "2:z\n")) {
 		t.Error("hash ignores a list content change")
@@ -129,7 +137,7 @@ func TestRulesetContentHash(t *testing.T) {
 	if hash([]RuleConfigMapInfo{rule}, []DecoderConfigMapInfo{decoder}) == hash([]RuleConfigMapInfo{changedRule}, []DecoderConfigMapInfo{decoder}) {
 		t.Error("hash ignores a rule content change")
 	}
-	if hash(nil, nil, fetched, cdbInfo("dir/c", "3:z\n")) != "" {
+	if hash(nil, nil, fetchedSub, cdbInfo("dir/c", "3:z\n")) != "" {
 		t.Error("hash of lists the API cannot update should be empty")
 	}
 }
@@ -282,5 +290,116 @@ func TestCDBListRestartHash(t *testing.T) {
 	}
 	if restartHash(list("top", "ips", "h1")) == restartHash(list("top", "ips", "h1"), list("other", "users", "h1")) {
 		t.Error("adding a list does not change the restart hash")
+	}
+}
+
+// TestReloadRulesetInitFetchList asserts a list over the ConfigMap size limit is updated in
+// place too: its source is fetched again, converted like at pod start, uploaded to the
+// master and loaded with one ruleset reload, without restarting the pods.
+func TestReloadRulesetInitFetchList(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	feed := "Evil.Example\nbad.test\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(feed))
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = appsv1.AddToScheme(scheme)
+	_ = corev1.AddToScheme(scheme)
+	_ = wazuhv1.AddToScheme(scheme)
+	list := &wazuhv1.WazuhCDBList{
+		ObjectMeta: metav1.ObjectMeta{Name: "domains", Namespace: "lists"},
+		Spec: wazuhv1.WazuhCDBListSpec{ListName: "misp-domains", Format: wazuhv1.CDBListFormatKeyList,
+			Source: &wazuhv1.CDBListSource{URL: srv.URL}},
+	}
+	converted := (&CDBListReconciler{}).formatRaw(feed, wazuhv1.CDBListFormatKeyList, 0)
+	info := CDBListConfigMapInfo{FileName: "misp-domains", Mode: cdbDeliveryInitFetch, ContentHash: computeCDBListHash(converted),
+		ListCRName: "domains", ListCRNamespace: "lists"}
+	files := rulesetFiles(nil, nil, []CDBListConfigMapInfo{info})
+	want := rulesetContentHash(files)
+
+	for _, tc := range []struct {
+		name        string
+		served      map[string]string
+		statusHash  string // ContentHash of the list status, if it differs from the feed
+		wantUploads int
+	}{
+		{name: "master serves the content of the last pod start: upload the new one and reload",
+			served: map[string]string{"lists/misp-domains": "old.test:\n"}, wantUploads: 1},
+		{name: "master already serves it: reload only", served: map[string]string{"lists/misp-domains": converted}},
+		{name: "feed moved on since the status hash: serve its newest content",
+			served: map[string]string{"lists/misp-domains": "old.test:\n"}, statusHash: computeCDBListHash("older:\n"), wantUploads: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "c-manager-master", Namespace: "ns",
+				Annotations: map[string]string{constants.AnnotationRulesetContentHash: "old"}}}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sts, list.DeepCopy()).Build()
+			got := &appsv1.StatefulSet{}
+			if err := c.Get(context.Background(), types.NamespacedName{Name: sts.Name, Namespace: sts.Namespace}, got); err != nil {
+				t.Fatal(err)
+			}
+			r := &ClusterReconciler{Client: c, CDBListReconciler: &CDBListReconciler{Client: c, HTTPClient: srv.Client()}}
+			tcFiles, tcWant := files, want
+			if tc.statusHash != "" {
+				i := info
+				i.ContentHash = tc.statusHash
+				tcFiles = rulesetFiles(nil, nil, []CDBListConfigMapInfo{i})
+				tcWant = rulesetContentHash(tcFiles)
+			}
+			api := &fakeReloadAPI{files: tc.served, synced: true}
+			cluster := &wazuhv1.WazuhCluster{ObjectMeta: metav1.ObjectMeta{Namespace: "ns"}, Spec: wazuhv1.WazuhClusterSpec{Version: "4.14.7"}}
+			if err := r.reloadRuleset(context.Background(), cluster, got, api, tcFiles, tcWant, now); err != nil {
+				t.Fatal(err)
+			}
+			if len(api.uploads) != tc.wantUploads || api.reloads != 1 || api.clusterRestarts != 0 {
+				t.Errorf("uploads %v, reloads %d, restarts %d; want %d upload(s), 1 reload, no restart",
+					api.uploads, api.reloads, api.clusterRestarts, tc.wantUploads)
+			}
+			if api.files["lists/misp-domains"] != converted {
+				t.Errorf("master serves %q, want the converted feed %q", api.files["lists/misp-domains"], converted)
+			}
+			if a := reloadAnnotations(t, r, got)[constants.AnnotationRulesetContentHash]; a != tcWant {
+				t.Errorf("applied hash = %q, want %q", a, tcWant)
+			}
+		})
+	}
+}
+
+// TestReloadRulesetInitFetchUnreachable asserts an unreachable source leaves the list as
+// the pods fetched it and waits, like a lagging ConfigMap.
+func TestReloadRulesetInitFetchUnreachable(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	scheme := runtime.NewScheme()
+	_ = appsv1.AddToScheme(scheme)
+	_ = wazuhv1.AddToScheme(scheme)
+	list := &wazuhv1.WazuhCDBList{
+		ObjectMeta: metav1.ObjectMeta{Name: "domains", Namespace: "lists"},
+		Spec:       wazuhv1.WazuhCDBListSpec{ListName: "misp-domains", Source: &wazuhv1.CDBListSource{URL: srv.URL}},
+	}
+	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "c-manager-master", Namespace: "ns",
+		Annotations: map[string]string{constants.AnnotationRulesetContentHash: "old"}}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sts, list).Build()
+	got := &appsv1.StatefulSet{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: sts.Name, Namespace: sts.Namespace}, got); err != nil {
+		t.Fatal(err)
+	}
+	r := &ClusterReconciler{Client: c, CDBListReconciler: &CDBListReconciler{Client: c, HTTPClient: srv.Client()}}
+	files := rulesetFiles(nil, nil, []CDBListConfigMapInfo{{FileName: "misp-domains", Mode: cdbDeliveryInitFetch,
+		ContentHash: computeCDBListHash("new:\n"), ListCRName: "domains", ListCRNamespace: "lists"}})
+	api := &fakeReloadAPI{files: map[string]string{"lists/misp-domains": "old:\n"}, synced: true}
+	cluster := &wazuhv1.WazuhCluster{ObjectMeta: metav1.ObjectMeta{Namespace: "ns"}, Spec: wazuhv1.WazuhClusterSpec{Version: "4.14.7"}}
+	if err := r.reloadRuleset(context.Background(), cluster, got, api, files, rulesetContentHash(files), now); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.uploads) != 0 || api.reloads != 0 || api.files["lists/misp-domains"] != "old:\n" {
+		t.Errorf("uploads %v, reloads %d: want the list left as is", api.uploads, api.reloads)
+	}
+	if a := reloadAnnotations(t, r, got); a[constants.AnnotationRulesetContentHash] != "old" || a[constants.AnnotationRulesetReloadPendingSince] == "" {
+		t.Errorf("annotations %v: want the old state, pending", a)
 	}
 }

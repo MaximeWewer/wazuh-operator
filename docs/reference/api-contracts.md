@@ -123,7 +123,7 @@ Manages Wazuh CDB lists (key/value lookup files) declaratively.
 2. Resolve content - render inline entries, or fetch the URL (with `refreshInterval`, auth headers, TLS options) and run the `format` converter (`cdb` / `iplist` / `keylist`) after `skipLines`
 3. Create/update ConfigMap holding `/var/ossec/etc/lists/<listName>`
 4. Mount it read-only into `/var/ossec/etc/lists/` and auto-inject `<list>etc/lists/<listName></list>` into ossec.conf
-5. Roll the targeted manager pods (content hash annotation) so analysisd recompiles the list
+5. Adding or removing a list rolls the targeted manager pods; a content change of a list directly under `etc/lists` (ConfigMap or init-fetch delivery) is uploaded to the master through the Wazuh API and loaded with one ruleset reload (`PUT /cluster/analysisd/reload`, Wazuh 4.13+), without restarting the pods
 
 **Targeting**: `all` / `master` / `workers`
 

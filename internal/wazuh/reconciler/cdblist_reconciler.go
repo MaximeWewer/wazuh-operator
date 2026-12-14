@@ -325,6 +325,24 @@ func (r *CDBListReconciler) shouldRefetch(list *wazuhv1.WazuhCDBList) bool {
 	return time.Since(list.Status.LastFetchTime.Time) >= interval
 }
 
+// FetchListContent fetches the source URL of a WazuhCDBList and converts it like the
+// reconcile and the cdb-fetch init container do: the content an init-fetch list holds
+// after a pod start. Used to update such a list in place through the Wazuh API.
+func (r *CDBListReconciler) FetchListContent(ctx context.Context, namespace, name string) (string, error) {
+	list := &wazuhv1.WazuhCDBList{}
+	if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, list); err != nil {
+		return "", fmt.Errorf("failed to get WazuhCDBList %s/%s: %w", namespace, name, err)
+	}
+	if list.Spec.Source == nil {
+		return "", fmt.Errorf("WazuhCDBList %s/%s has no source URL", namespace, name)
+	}
+	raw, err := r.fetch(ctx, list)
+	if err != nil {
+		return "", err
+	}
+	return r.formatRaw(raw, list.Spec.Format, list.Spec.SkipLines), nil
+}
+
 // readExistingContent returns the stored list content from the first target ConfigMap.
 func (r *CDBListReconciler) readExistingContent(ctx context.Context, list *wazuhv1.WazuhCDBList) (string, bool) {
 	cmName := cdbListConfigMapName(list.Namespace, list.Name)
@@ -762,7 +780,7 @@ type CDBListConfigMapInfo struct {
 	ConfigMapName string // empty for init-fetch lists
 	FileName      string // list path relative to etc/lists (may contain a subdir), used for the link path and <list> entry
 	Key           string // ConfigMap data key (basename of FileName)
-	ContentHash   string // hash of the ConfigMap content (empty for init-fetch lists)
+	ContentHash   string // hash of the list content (ConfigMap, or last fetch for init-fetch lists)
 	TargetNodes   string
 	ListCRName    string
 	// ListCRNamespace is the namespace of the WazuhCDBList, where its source Secrets live.
@@ -823,7 +841,10 @@ func (r *CDBListReconciler) GetCDBListConfigMapsForCluster(ctx context.Context, 
 				format = string(wazuhv1.CDBListFormatCDB)
 			}
 			configMaps = append(configMaps, CDBListConfigMapInfo{
-				FileName:           l.Spec.ListName,
+				FileName: l.Spec.ListName,
+				// The content hash drives the in-place reload (see rulesetFiles), never the
+				// restart hash below.
+				ContentHash:        l.Status.ContentHash,
 				TargetNodes:        l.Spec.TargetNodes,
 				ListCRName:         l.Name,
 				ListCRNamespace:    l.Namespace,
