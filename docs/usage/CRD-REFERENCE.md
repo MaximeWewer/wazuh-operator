@@ -776,6 +776,7 @@ Deploys a Wazuh 5.x cluster: indexer, manager (master and workers) and dashboard
 | `manager.master.resources`, `storageSize` (`5Gi`), `storageClassName`, `image`, `nodeSelector`, `tolerations`, `affinity` | | | Master node |
 | `manager.workers.replicas` | int | 0 | Worker nodes; same fields as the master |
 | `manager.workers.drainTimeout` | duration | `10m` | Longest wait for a worker leaving with a scale-down to empty its queues |
+| `manager.workers.autoscaling` | object | | HorizontalPodAutoscaler of the workers: `enabled`, `minReplicas`, `maxReplicas`, `targetCPUUtilizationPercentage`, `targetMemoryUtilizationPercentage`, `behavior`; needs `replicas` >= 1 |
 | `manager.legacyAgents` | bool | true | Keep the 4.x agent listener (TCP 1514) open |
 | `manager.vulnerabilityDetection` | bool | true | Vulnerability detection module |
 | `manager.agentsDisconnectionTime` | string | `15m` | Disconnect agents without keepalive after this time |
@@ -834,6 +835,12 @@ it, and lifts both exclusions once its pod is gone. `status.indexer.removingNode
 `status.indexer.message` show the progress. Indices whose replicas cannot fit on the remaining
 nodes stay yellow; lower their `number_of_replicas` first. An indexer pod is ready only when
 its node sees an elected cluster manager.
+
+**Autoscaling the workers.** `WazuhClusterV5` has a `scale` subresource on
+`spec.manager.workers.replicas`, and the HorizontalPodAutoscaler `<name>-manager-worker` scales
+the cluster rather than the StatefulSet: a scale-down then goes through the drain above. The
+autoscaler writes `replicas`: leave it out of GitOps comparisons. CPU and memory targets need
+metrics-server, and the workers need resource requests.
 
 **Agent purge.** A CronJob `<name>-agent-purge` calls `DELETE /agents` on the Server API
 with the CA of the cluster, as a non-root user with only the CA certificate mounted. With
