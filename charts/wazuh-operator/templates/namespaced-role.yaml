@@ -218,6 +218,8 @@ rules:
   - opensearchroles
   - opensearchsnapshotpolicies
   - opensearchdashboardobjects
+  - opensearchmonitors
+  - opensearchnotificationchannels
   - opensearchtenants
   - opensearchusers
   - opensearchsnapshots
@@ -267,6 +269,8 @@ rules:
   - opensearchroles/finalizers
   - opensearchsnapshotpolicies/finalizers
   - opensearchdashboardobjects/finalizers
+  - opensearchmonitors/finalizers
+  - opensearchnotificationchannels/finalizers
   - opensearchtenants/finalizers
   - opensearchusers/finalizers
   - opensearchsnapshots/finalizers
@@ -310,6 +314,8 @@ rules:
   - opensearchroles/status
   - opensearchsnapshotpolicies/status
   - opensearchdashboardobjects/status
+  - opensearchmonitors/status
+  - opensearchnotificationchannels/status
   - opensearchtenants/status
   - opensearchusers/status
   - opensearchsnapshots/status

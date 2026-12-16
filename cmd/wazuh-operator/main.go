@@ -541,6 +541,16 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "OpenSearchActionGroup")
 		os.Exit(1)
 	}
+	if err := controllers.NewOpenSearchNotificationChannelReconciler(mgr.GetClient(),
+		mgr.GetEventRecorderFor("opensearchnotificationchannel-controller"), osClientFactory).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "OpenSearchNotificationChannel")
+		os.Exit(1)
+	}
+	if err := controllers.NewOpenSearchMonitorReconciler(mgr.GetClient(),
+		mgr.GetEventRecorderFor("opensearchmonitor-controller"), osClientFactory).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "OpenSearchMonitor")
+		os.Exit(1)
+	}
 	if err := (&controllers.OpenSearchTenantReconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),

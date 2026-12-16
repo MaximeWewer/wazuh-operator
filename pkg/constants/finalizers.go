@@ -23,6 +23,12 @@ const (
 	// RoleMappingFinalizer is the finalizer for OpenSearch role mappings
 	RoleMappingFinalizer = "opensearchrolemapping.resources.wazuh.com/finalizer"
 
+	// NotificationChannelFinalizer is the finalizer for Notifications channels
+	NotificationChannelFinalizer = "opensearchnotificationchannel.resources.wazuh.com/finalizer"
+
+	// MonitorFinalizer is the finalizer for Alerting monitors
+	MonitorFinalizer = "opensearchmonitor.resources.wazuh.com/finalizer"
+
 	// TenantFinalizer is the finalizer for OpenSearch tenants
 	TenantFinalizer = "opensearchtenant.resources.wazuh.com/finalizer"
 

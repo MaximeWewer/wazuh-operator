@@ -1,0 +1,169 @@
+{{- if .Values.crds.install }}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: opensearchmonitors.resources.wazuh.com
+spec:
+  group: resources.wazuh.com
+  names:
+    kind: OpenSearchMonitor
+    listKind: OpenSearchMonitorList
+    plural: opensearchmonitors
+    shortNames:
+    - osmonitor
+    singular: opensearchmonitor
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          OpenSearchMonitor is a monitor of the Alerting plugin, including Wazuh 5
+          Active Response monitors.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: OpenSearchMonitorSpec is a monitor of the Alerting plugin.
+            properties:
+              clusterRefs:
+                description: ClusterRefs lists the clusters that get the monitor.
+                items:
+                  description: |-
+                    ClusterTargetRef references the cluster a shared CRD applies to: a WazuhCluster
+                    (Wazuh 4) or a WazuhClusterV5 (Wazuh 5).
+                  properties:
+                    kind:
+                      description: Kind of the cluster resource. Empty means WazuhCluster.
+                      enum:
+                      - WazuhCluster
+                      - WazuhClusterV5
+                      type: string
+                    name:
+                      description: Name of the WazuhCluster resource
+                      minLength: 1
+                      type: string
+                    namespace:
+                      description: Namespace of the WazuhCluster resource
+                      minLength: 1
+                      type: string
+                  required:
+                  - name
+                  - namespace
+                  type: object
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                - namespace
+                x-kubernetes-list-type: map
+              monitor:
+                description: |-
+                  Monitor is the monitor as POST _plugins/_alerting/monitors takes it. Its
+                  name is set to MonitorName. Actions reference channels by their channelID.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              monitorName:
+                description: |-
+                  MonitorName identifies the monitor on the cluster; the resource name when
+                  empty. The operator owns the monitor of that name.
+                type: string
+                x-kubernetes-validations:
+                - message: monitorName is immutable
+                  rule: self == oldSelf
+            required:
+            - clusterRefs
+            - monitor
+            type: object
+          status:
+            description: OpenSearchAlertingStatus is the status of a notification
+              channel or a monitor.
+            properties:
+              clusterStatuses:
+                description: ClusterStatuses reports each target cluster.
+                items:
+                  description: |-
+                    OpenSearchClusterStatus reports the reconciliation state for one target
+                    OpenSearch cluster of a multi-cluster CR (User, Role, Tenant, etc.).
+                    The aggregate Status.Phase reflects the worst case across entries.
+                  properties:
+                    lastAppliedHash:
+                      description: LastAppliedHash is the hash of the last spec applied
+                        to this cluster
+                      type: string
+                    lastSyncTime:
+                      description: LastSyncTime is the last time the resource was
+                        synced to this cluster
+                      format: date-time
+                      type: string
+                    message:
+                      description: Message provides additional information about this
+                        cluster's state
+                      type: string
+                    name:
+                      description: Name of the target WazuhCluster
+                      type: string
+                    namespace:
+                      description: Namespace of the target WazuhCluster
+                      type: string
+                    phase:
+                      description: Phase on this cluster (Pending, Ready, Failed,
+                        Conflict)
+                      enum:
+                      - Pending
+                      - Ready
+                      - Failed
+                      type: string
+                  required:
+                  - name
+                  - namespace
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                - namespace
+                x-kubernetes-list-type: map
+              message:
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              phase:
+                description: Phase is Pending, Ready or Failed.
+                enum:
+                - Pending
+                - Ready
+                - Failed
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+{{- end }}

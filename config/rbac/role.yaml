@@ -216,6 +216,8 @@ rules:
   - opensearchindextemplates/finalizers
   - opensearchindices/finalizers
   - opensearchismpolicies/finalizers
+  - opensearchmonitors/finalizers
+  - opensearchnotificationchannels/finalizers
   - opensearchrestores/finalizers
   - opensearchrolemappings/finalizers
   - opensearchroles/finalizers
@@ -257,6 +259,8 @@ rules:
   - opensearchindextemplates/status
   - opensearchindices/status
   - opensearchismpolicies/status
+  - opensearchmonitors/status
+  - opensearchnotificationchannels/status
   - opensearchrestores/status
   - opensearchrolemappings/status
   - opensearchroles/status
@@ -295,6 +299,8 @@ rules:
 - apiGroups:
   - resources.wazuh.com
   resources:
+  - opensearchmonitors
+  - opensearchnotificationchannels
   - wazuhbackupsv5
   - wazuhdecodersv5
   - wazuhenrollmenttokens
