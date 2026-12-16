@@ -37,7 +37,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
+	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	wazuhv1alpha1 "github.com/MaximeWewer/wazuh-operator/api/v1alpha1"
+	"github.com/MaximeWewer/wazuh-operator/internal/opensearch/security"
 	"github.com/MaximeWewer/wazuh-operator/internal/shared/patch"
 	"github.com/MaximeWewer/wazuh-operator/internal/wazuh5"
 	"github.com/MaximeWewer/wazuh-operator/pkg/versions"
@@ -66,6 +68,19 @@ type WazuhClusterV5Reconciler struct {
 	client.Client
 	Scheme   *runtime.Scheme
 	Recorder record.EventRecorder
+	// IndexerClient returns an OpenSearch client of the cluster; tests replace it.
+	IndexerClient func(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5) (wazuh5.IndexerHTTP, error)
+}
+
+// indexerClient returns the OpenSearch client the scale-down uses.
+func (r *WazuhClusterV5Reconciler) indexerClient(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5) (wazuh5.IndexerHTTP, error) {
+	if r.IndexerClient != nil {
+		return r.IndexerClient(ctx, c)
+	}
+	return security.NewOpenSearchClientFactory(r.Client).GetClientForClusterRef(ctx, wazuhv1.ClusterTargetRef{
+		WazuhClusterRef: wazuhv1.WazuhClusterRef{Name: c.Name, Namespace: c.Namespace},
+		Kind:            wazuhv1.ClusterKindWazuhClusterV5,
+	})
 }
 
 // +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclusterv5s,verbs=get;list;watch;create;update;patch;delete
@@ -243,6 +258,9 @@ func (r *WazuhClusterV5Reconciler) reconcileObjects(ctx context.Context, c *wazu
 	sts := wazuh5.BuildIndexerStatefulSet(wazuh5.IndexerParams{
 		Cluster: c, CertHash: patch.ComputeSecretHash(indexerCerts), ExporterURL: exporterURL,
 	})
+	if err := r.scaleIndexerSafely(ctx, c, sts); err != nil {
+		return err
+	}
 	if err := r.applyStatefulSet(ctx, c, sts); err != nil {
 		return err
 	}
@@ -257,6 +275,86 @@ func (r *WazuhClusterV5Reconciler) reconcileObjects(ctx context.Context, c *wazu
 		return err
 	}
 	return r.applyDeployment(ctx, c, wazuh5.BuildDashboardDeployment(c, patch.ComputeSecretHash(dashboardCerts)))
+}
+
+// scaleIndexerSafely lowers the indexer replicas one node at a time, each node excluded
+// from allocation and voting and emptied first: removing cluster manager nodes at once
+// loses the quorum. desired is changed in place to the replicas to apply now.
+func (r *WazuhClusterV5Reconciler) scaleIndexerSafely(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5, desired *appsv1.StatefulSet) error {
+	st := &c.Status.Indexer
+	st.Message = ""
+	current := &appsv1.StatefulSet{}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(desired), current); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	cur, want := *current.Spec.Replicas, *desired.Spec.Replicas
+
+	if want > cur {
+		// A node coming back under a name excluded earlier must vote and hold shards.
+		osc, err := r.indexerClient(ctx, c)
+		if err != nil {
+			return err
+		}
+		if err := wazuh5.ClearNodeExclusions(ctx, osc); err != nil {
+			return err
+		}
+		st.RemovingNode = ""
+		return nil
+	}
+	if want == cur {
+		if st.RemovingNode == "" {
+			return nil
+		}
+		// The node left with the last scale-down step: lift its exclusions once its pod is gone.
+		pod := &corev1.Pod{}
+		if err := r.Get(ctx, client.ObjectKey{Namespace: c.Namespace, Name: st.RemovingNode}, pod); err == nil {
+			st.Message = "waiting for " + st.RemovingNode + " to stop"
+			return nil
+		} else if !apierrors.IsNotFound(err) {
+			return err
+		}
+		osc, err := r.indexerClient(ctx, c)
+		if err != nil {
+			return err
+		}
+		if err := wazuh5.ClearNodeExclusions(ctx, osc); err != nil {
+			return err
+		}
+		st.RemovingNode = ""
+		return nil
+	}
+
+	node := fmt.Sprintf("%s-%d", desired.Name, cur-1)
+	desired.Spec.Replicas = new(cur)
+	if st.RemovingNode != "" && st.RemovingNode != node {
+		// One node at a time: the previous one must be gone before the filter moves on.
+		pod := &corev1.Pod{}
+		if err := r.Get(ctx, client.ObjectKey{Namespace: c.Namespace, Name: st.RemovingNode}, pod); err == nil {
+			st.Message = "waiting for " + st.RemovingNode + " to stop"
+			return nil
+		} else if !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
+	osc, err := r.indexerClient(ctx, c)
+	if err != nil {
+		return err
+	}
+	step, err := wazuh5.PrepareNodeRemoval(ctx, osc, node)
+	if err != nil {
+		return err
+	}
+	st.RemovingNode = node
+	if step.Remove {
+		desired.Spec.Replicas = new(cur - 1)
+		st.Message = "removing " + node
+		if r.Recorder != nil {
+			r.Recorder.Event(c, corev1.EventTypeNormal, "IndexerNodeRemoved", node+" is empty: removing it")
+		}
+	} else {
+		st.Message = step.Message
+	}
+	return nil
 }
 
 // reconcileManager applies the manager configuration, Services and nodes.
@@ -430,13 +528,16 @@ func (r *WazuhClusterV5Reconciler) updateReadiness(ctx context.Context, c *wazuh
 	status := func(sts *appsv1.StatefulSet) wazuhv1alpha1.ComponentV5Status {
 		return wazuhv1alpha1.ComponentV5Status{Replicas: *sts.Spec.Replicas, ReadyReplicas: sts.Status.ReadyReplicas}
 	}
+	removing, indexerMsg := c.Status.Indexer.RemovingNode, c.Status.Indexer.Message
 	c.Status.Indexer = status(sets[n.Indexer()])
+	c.Status.Indexer.RemovingNode, c.Status.Indexer.Message = removing, indexerMsg
 	c.Status.Manager.Master = status(sets[n.ManagerMaster()])
 	c.Status.Manager.Workers = status(sets[n.ManagerWorker()])
 	c.Status.Dashboard = wazuhv1alpha1.ComponentV5Status{Replicas: *dep.Spec.Replicas, ReadyReplicas: dep.Status.ReadyReplicas}
 
 	ready := dep.Status.ObservedGeneration == dep.Generation &&
 		dep.Status.ReadyReplicas == *dep.Spec.Replicas && dep.Status.UpdatedReplicas == *dep.Spec.Replicas
+	ready = ready && removing == "" && *sets[n.Indexer()].Spec.Replicas == max(c.Spec.Indexer.Replicas, 1)
 	for _, sts := range sets {
 		ready = ready && sts.Status.ObservedGeneration == sts.Generation &&
 			sts.Status.ReadyReplicas == *sts.Spec.Replicas && sts.Status.UpdatedReplicas == *sts.Spec.Replicas
@@ -445,8 +546,12 @@ func (r *WazuhClusterV5Reconciler) updateReadiness(ctx context.Context, c *wazuh
 		c.Status.Version = c.Spec.Version
 		r.setStatus(ctx, c, PhaseV5Ready, metav1.ConditionTrue, ReasonV5Ready, "indexer, manager and dashboard are ready")
 	} else {
+		msg := ""
+		if indexerMsg != "" {
+			msg = indexerMsg + "; "
+		}
 		r.setStatus(ctx, c, PhaseV5Progressing, metav1.ConditionFalse, ReasonV5Progressing,
-			fmt.Sprintf("indexer %d/%d, master %d/%d, workers %d/%d, dashboard %d/%d ready",
+			msg+fmt.Sprintf("indexer %d/%d, master %d/%d, workers %d/%d, dashboard %d/%d ready",
 				c.Status.Indexer.ReadyReplicas, c.Status.Indexer.Replicas,
 				c.Status.Manager.Master.ReadyReplicas, c.Status.Manager.Master.Replicas,
 				c.Status.Manager.Workers.ReadyReplicas, c.Status.Manager.Workers.Replicas,

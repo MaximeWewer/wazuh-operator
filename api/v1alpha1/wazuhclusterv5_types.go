@@ -261,6 +261,12 @@ type ManagerWorkersV5Spec struct {
 type ComponentV5Status struct {
 	Replicas      int32 `json:"replicas,omitempty"`
 	ReadyReplicas int32 `json:"readyReplicas,omitempty"`
+	// RemovingNode is the node being emptied before a scale-down removes it.
+	// +optional
+	RemovingNode string `json:"removingNode,omitempty"`
+	// Message tells what the component waits for.
+	// +optional
+	Message string `json:"message,omitempty"`
 }
 
 // WazuhClusterV5Status is the observed state of a WazuhClusterV5.

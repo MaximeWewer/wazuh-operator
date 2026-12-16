@@ -4690,18 +4690,32 @@ spec:
                 x-kubernetes-list-type: map
               dashboard:
                 properties:
+                  message:
+                    description: Message tells what the component waits for.
+                    type: string
                   readyReplicas:
                     format: int32
                     type: integer
+                  removingNode:
+                    description: RemovingNode is the node being emptied before a scale-down
+                      removes it.
+                    type: string
                   replicas:
                     format: int32
                     type: integer
                 type: object
               indexer:
                 properties:
+                  message:
+                    description: Message tells what the component waits for.
+                    type: string
                   readyReplicas:
                     format: int32
                     type: integer
+                  removingNode:
+                    description: RemovingNode is the node being emptied before a scale-down
+                      removes it.
+                    type: string
                   replicas:
                     format: int32
                     type: integer
@@ -4713,18 +4727,32 @@ spec:
                 properties:
                   master:
                     properties:
+                      message:
+                        description: Message tells what the component waits for.
+                        type: string
                       readyReplicas:
                         format: int32
                         type: integer
+                      removingNode:
+                        description: RemovingNode is the node being emptied before
+                          a scale-down removes it.
+                        type: string
                       replicas:
                         format: int32
                         type: integer
                     type: object
                   workers:
                     properties:
+                      message:
+                        description: Message tells what the component waits for.
+                        type: string
                       readyReplicas:
                         format: int32
                         type: integer
+                      removingNode:
+                        description: RemovingNode is the node being emptied before
+                          a scale-down removes it.
+                        type: string
                       replicas:
                         format: int32
                         type: integer

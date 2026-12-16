@@ -19,6 +19,9 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -135,6 +138,49 @@ var _ = Describe("WazuhClusterV5 controller", func() {
 		Expect(enrollmentAgain.Data).To(Equal(enrollment.Data), "the enrollment password is generated once")
 	})
 
+	It("scales the indexer down one emptied node at a time", func() {
+		Expect(k8sClient.Create(ctx, &wazuhv1alpha1.WazuhClusterV5{
+			ObjectMeta: metav1.ObjectMeta{Name: "sd", Namespace: namespace},
+			Spec:       wazuhv1alpha1.WazuhClusterV5Spec{Version: "5.0.0", Indexer: wazuhv1alpha1.IndexerV5Spec{Replicas: 3}},
+		})).To(Succeed())
+		reconcile("sd")
+		n := wazuh5.NamesFor("sd")
+		replicas := func() int32 {
+			sts := &appsv1.StatefulSet{}
+			get(n.Indexer(), sts)
+			return *sts.Spec.Replicas
+		}
+		Expect(replicas()).To(Equal(int32(3)))
+
+		os := &scaleDownIndexer{busy: map[string]bool{"sd-indexer-2": true}}
+		r.IndexerClient = func(context.Context, *wazuhv1alpha1.WazuhClusterV5) (wazuh5.IndexerHTTP, error) { return os, nil }
+		c := &wazuhv1alpha1.WazuhClusterV5{}
+		get("sd", c)
+		c.Spec.Indexer.Replicas = 1
+		Expect(k8sClient.Update(ctx, c)).To(Succeed())
+
+		reconcile("sd")
+		Expect(replicas()).To(Equal(int32(3)), "a node holding shards stays")
+		get("sd", c)
+		Expect(c.Status.Indexer.RemovingNode).To(Equal("sd-indexer-2"))
+		Expect(c.Status.Indexer.Message).To(ContainSubstring("moving 1 shard"))
+
+		os.busy = map[string]bool{}
+		reconcile("sd")
+		Expect(replicas()).To(Equal(int32(2)), "an empty node is removed")
+
+		// envtest runs no pods: the removed node is gone at once, the next one follows.
+		reconcile("sd")
+		Expect(replicas()).To(Equal(int32(1)))
+		get("sd", c)
+		Expect(c.Status.Indexer.RemovingNode).To(Equal("sd-indexer-1"))
+
+		reconcile("sd")
+		get("sd", c)
+		Expect(c.Status.Indexer.RemovingNode).To(BeEmpty(), "exclusions are lifted once the node is gone")
+		Expect(os.cleared).To(BeNumerically(">=", 1))
+	})
+
 	It("refuses a name already used by a WazuhCluster", func() {
 		Expect(k8sClient.Create(ctx, &wazuhv1.WazuhCluster{
 			ObjectMeta: metav1.ObjectMeta{Name: "same", Namespace: namespace},
@@ -173,3 +219,24 @@ var _ = Describe("WazuhClusterV5 controller", func() {
 		Expect(readyCondition("future").Reason).To(Equal(ReasonUnsupportedVersion))
 	})
 })
+
+// scaleDownIndexer is a fake OpenSearch that puts one primary on each busy node.
+type scaleDownIndexer struct {
+	busy    map[string]bool
+	cleared int
+}
+
+func (f *scaleDownIndexer) Request(_ context.Context, method, path string, _ any) (*http.Response, error) {
+	out := "{}"
+	switch {
+	case strings.HasPrefix(path, "/_cat/shards"):
+		var shards []string
+		for node := range f.busy {
+			shards = append(shards, fmt.Sprintf(`{"index":"i","shard":"0","prirep":"p","state":"STARTED","node":%q}`, node))
+		}
+		out = "[" + strings.Join(shards, ",") + "]"
+	case method == http.MethodDelete && strings.HasPrefix(path, "/_cluster/voting_config_exclusions"):
+		f.cleared++
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(out))}, nil
+}
