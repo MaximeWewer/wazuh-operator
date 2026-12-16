@@ -1,11 +1,10 @@
-{{- if .Values.crds.install }}
 ---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: wazuhdecoderv5s.resources.wazuh.com
+  name: wazuhdecodersv5.resources.wazuh.com
 spec:
   group: resources.wazuh.com
   names:
@@ -13,7 +12,7 @@ spec:
     - wazuh5
     kind: WazuhDecoderV5
     listKind: WazuhDecoderV5List
-    plural: wazuhdecoderv5s
+    plural: wazuhdecodersv5
     shortNames:
     - wdec5
     singular: wazuhdecoderv5
@@ -112,4 +111,3 @@ spec:
     storage: true
     subresources:
       status: {}
-{{- end }}

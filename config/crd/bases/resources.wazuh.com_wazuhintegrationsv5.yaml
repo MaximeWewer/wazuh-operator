@@ -4,29 +4,30 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: wazuhdecoderv5s.resources.wazuh.com
+  name: wazuhintegrationsv5.resources.wazuh.com
 spec:
   group: resources.wazuh.com
   names:
     categories:
     - wazuh5
-    kind: WazuhDecoderV5
-    listKind: WazuhDecoderV5List
-    plural: wazuhdecoderv5s
+    kind: WazuhIntegrationV5
+    listKind: WazuhIntegrationV5List
+    plural: wazuhintegrationsv5
     shortNames:
-    - wdec5
-    singular: wazuhdecoderv5
+    - wint5
+    singular: wazuhintegrationv5
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.integrationRef.name
-      name: Integration
+    - jsonPath: .spec.clusterRef.name
+      name: Cluster
       type: string
-    - jsonPath: .spec.root
-      name: Root
-      type: boolean
     - jsonPath: .status.phase
       name: Phase
+      type: string
+    - jsonPath: .status.id
+      name: ID
+      priority: 1
       type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
@@ -34,7 +35,9 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: WazuhDecoderV5 is a decoder of the Wazuh 5 Content Manager. Alpha.
+        description: |-
+          WazuhIntegrationV5 is an integration of the Wazuh 5 Content Manager. It is
+          not the Wazuh 4 integration (integratord script). Alpha.
         properties:
           apiVersion:
             description: |-
@@ -54,35 +57,54 @@ spec:
           metadata:
             type: object
           spec:
-            description: WazuhDecoderV5Spec is a Wazuh 5 decoder.
+            description: |-
+              WazuhIntegrationV5Spec is a Wazuh 5 integration: the container of the
+              decoders, rules and KVDBs of one log source.
             properties:
-              decoder:
-                description: |-
-                  Decoder is the decoder definition, as in the Wazuh dashboard YAML
-                  editor: name (decoder/<name>/<version>), parents, check, parse|<field>,
-                  normalize, metadata.
-                type: object
-                x-kubernetes-preserve-unknown-fields: true
-              integrationRef:
-                description: IntegrationRef names the integration of the decoder.
+              author:
+                default: wazuh-operator
+                description: Author of the resource.
+                type: string
+              category:
+                default: other
+                description: Category of the log source, such as cloud-services or
+                  other.
+                type: string
+              clusterRef:
+                description: ClusterRef names the WazuhClusterV5 holding the integration.
                 properties:
                   name:
                     minLength: 1
                     type: string
+                  namespace:
+                    type: string
                 required:
                 - name
                 type: object
-                x-kubernetes-validations:
-                - message: integrationRef is immutable
-                  rule: self == oldSelf
-              root:
-                description: |-
-                  Root makes this decoder the entry point of every event of the cluster's
-                  custom content. A cluster needs exactly one as soon as it has decoders or KVDBs.
+              description:
+                type: string
+              documentation:
+                type: string
+              enabled:
+                default: true
                 type: boolean
+              references:
+                items:
+                  type: string
+                type: array
+              title:
+                description: |-
+                  Title is the name of the integration in the Content Manager, unique in
+                  the cluster; rules match it in logsource.product. Defaults to the
+                  object name.
+                maxLength: 128
+                pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                type: string
+                x-kubernetes-validations:
+                - message: title is immutable
+                  rule: self == oldSelf
             required:
-            - decoder
-            - integrationRef
+            - clusterRef
             type: object
           status:
             description: ContentV5Status is the state of a resource in the Content

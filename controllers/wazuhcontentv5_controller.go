@@ -106,9 +106,9 @@ func (s *contentSet) all() []*contentEntry {
 	return append(append([]*contentEntry{}, s.integrations...), s.children()...)
 }
 
-// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhintegrationv5s;wazuhdecoderv5s;wazuhrulev5s;wazuhkvdbs,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhintegrationv5s/status;wazuhdecoderv5s/status;wazuhrulev5s/status;wazuhkvdbs/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhintegrationv5s/finalizers;wazuhdecoderv5s/finalizers;wazuhrulev5s/finalizers;wazuhkvdbs/finalizers,verbs=update
+// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhintegrationsv5;wazuhdecodersv5;wazuhrulesv5;wazuhkvdbs,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhintegrationsv5/status;wazuhdecodersv5/status;wazuhrulesv5/status;wazuhkvdbs/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhintegrationsv5/finalizers;wazuhdecodersv5/finalizers;wazuhrulesv5/finalizers;wazuhkvdbs/finalizers,verbs=update
 
 // Reconcile syncs the content of one WazuhClusterV5.
 func (r *WazuhContentV5Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {

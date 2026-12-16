@@ -1,33 +1,35 @@
-{{- if .Values.crds.install }}
 ---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: wazuhrestorev5s.resources.wazuh.com
+  name: wazuhbackupsv5.resources.wazuh.com
 spec:
   group: resources.wazuh.com
   names:
     categories:
     - wazuh5
-    kind: WazuhRestoreV5
-    listKind: WazuhRestoreV5List
-    plural: wazuhrestorev5s
+    kind: WazuhBackupV5
+    listKind: WazuhBackupV5List
+    plural: wazuhbackupsv5
     shortNames:
-    - wrs5
-    singular: wazuhrestorev5
+    - wbk5
+    singular: wazuhbackupv5
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.clusterRef.name
       name: Cluster
       type: string
+    - jsonPath: .spec.schedule
+      name: Schedule
+      type: string
     - jsonPath: .status.phase
       name: Phase
       type: string
-    - jsonPath: .status.archive
-      name: Archive
+    - jsonPath: .status.lastBackup.name
+      name: Last
       type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
@@ -35,8 +37,8 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: WazuhRestoreV5 restores the manager of a Wazuh 5 cluster from
-          an archive. Alpha.
+        description: WazuhBackupV5 backs up the manager of a Wazuh 5 cluster to object
+          storage. Alpha.
         properties:
           apiVersion:
             description: |-
@@ -56,11 +58,10 @@ spec:
           metadata:
             type: object
           spec:
-            description: WazuhRestoreV5Spec defines a restore of the manager of a
-              WazuhClusterV5. It runs once.
+            description: WazuhBackupV5Spec defines a backup of the manager of a WazuhClusterV5.
             properties:
               clusterRef:
-                description: ClusterRef names the WazuhClusterV5 to restore.
+                description: ClusterRef names the WazuhClusterV5 to back up.
                 properties:
                   name:
                     minLength: 1
@@ -72,7 +73,7 @@ spec:
                 type: object
               components:
                 default: {}
-                description: Components selects the data to restore from the archive.
+                description: Components selects the data to back up.
                 properties:
                   agentDatabase:
                     default: true
@@ -99,7 +100,8 @@ spec:
                     type: boolean
                 type: object
               image:
-                description: BackupImage specifies the backup container image
+                description: Image overrides the backup-tools image (rclone, tar,
+                  sqlite3).
                 properties:
                   pullPolicy:
                     description: PullPolicy is the image pull policy
@@ -111,12 +113,6 @@ spec:
                     description: Tag is the image tag
                     type: string
                 type: object
-              preRestoreBackup:
-                default: true
-                description: |-
-                  PreRestoreBackup uploads the current data next to the archive, under pre-restore/,
-                  before overwriting it.
-                type: boolean
               resources:
                 description: ResourceRequirements describes the compute resource requirements.
                 properties:
@@ -176,139 +172,136 @@ spec:
                       More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                     type: object
                 type: object
-              source:
-                description: RestoreV5Source is the archive to restore.
+              retention:
+                description: Retention deletes old archives of this backup after each
+                  run.
                 properties:
-                  archive:
+                  maxAge:
                     description: |-
-                      Archive is the file name under the storage prefix; with backupRef, the newest
-                      archive of that backup by default.
-                    pattern: ^[A-Za-z0-9._-]+\.tar\.gz$
+                      MaxAge is the maximum age of backups to retain
+                      Format: number + unit (d=days, w=weeks, m=months)
+                      Example: "30d" for 30 days
                     type: string
-                  backupRef:
-                    description: BackupRef names a WazuhBackupV5 of this namespace
-                      whose storage holds the archive.
-                    type: string
-                  storage:
-                    description: Storage holds the archive, when no WazuhBackupV5
-                      describes it.
+                  maxBackups:
+                    default: 14
+                    description: |-
+                      MaxBackups is the maximum number of backups to retain
+                      Oldest backups are deleted when this limit is exceeded
+                    format: int32
+                    type: integer
+                type: object
+              schedule:
+                description: Schedule is a cron expression; without it the backup
+                  runs once.
+                type: string
+              storage:
+                description: |-
+                  Storage is where the archives go. Its prefix may use {{ .ClusterName }} and
+                  {{ .Namespace }}; the default is <cluster>/<namespace>.
+                properties:
+                  azure:
+                    description: Azure contains Azure-specific backup configuration
                     properties:
-                      azure:
-                        description: Azure contains Azure-specific backup configuration
-                        properties:
-                          accountName:
-                            description: AccountName is the Azure Storage account
-                              name
-                            type: string
-                          container:
-                            description: Container is the Azure Blob Storage container
-                              name (overrides Bucket)
-                            type: string
-                          endpointSuffix:
-                            description: EndpointSuffix is the Azure endpoint suffix
-                              for sovereign clouds
-                            type: string
-                        type: object
-                      bucket:
-                        description: Bucket is the bucket or container name (S3, GCS,
-                          Azure)
+                      accountName:
+                        description: AccountName is the Azure Storage account name
                         type: string
-                      credentialsSecret:
-                        description: |-
-                          CredentialsSecret references the Secret containing storage credentials
-                          Optional for GCS Workload Identity or HDFS simple auth
-                        properties:
-                          accessKeyKey:
-                            default: access-key
-                            description: AccessKeyKey is the key in the Secret for
-                              the access key ID
-                            type: string
-                          name:
-                            description: Name of the Secret containing credentials
-                            type: string
-                          secretKeyKey:
-                            default: secret-key
-                            description: SecretKeyKey is the key in the Secret for
-                              the secret access key
-                            type: string
-                        required:
-                        - name
-                        type: object
-                      endpoint:
-                        description: Endpoint is a custom S3 endpoint (for MinIO)
+                      container:
+                        description: Container is the Azure Blob Storage container
+                          name (overrides Bucket)
                         type: string
-                      forcePathStyle:
-                        description: ForcePathStyle enables path-style S3 access (required
-                          for MinIO)
-                        type: boolean
-                      gcs:
-                        description: GCS contains GCS-specific backup configuration
-                        properties:
-                          project:
-                            description: Project is the GCP project ID
-                            type: string
-                        type: object
-                      hdfs:
-                        description: HDFS contains HDFS-specific backup configuration
-                        properties:
-                          path:
-                            description: Path is the HDFS directory path for backups
-                            type: string
-                          uri:
-                            description: |-
-                              URI is the HDFS namenode WebHDFS URI
-                              Example: "http://namenode:9870/webhdfs/v1"
-                            type: string
-                        required:
-                        - path
-                        - uri
-                        type: object
-                      prefix:
-                        default: '{{`{{`}} .ClusterName {{`}}`}}/{{`{{`}} .Namespace {{`}}`}}'
-                        description: |-
-                          Prefix is the path prefix within the bucket
-                          Supports Go templates: {{`{{`}} .ClusterName {{`}}`}}, {{`{{`}} .Namespace {{`}}`}}, {{`{{`}} .Date {{`}}`}}
+                      endpointSuffix:
+                        description: EndpointSuffix is the Azure endpoint suffix for
+                          sovereign clouds
                         type: string
-                      region:
-                        description: Region is the AWS region (S3 only)
+                    type: object
+                  bucket:
+                    description: Bucket is the bucket or container name (S3, GCS,
+                      Azure)
+                    type: string
+                  credentialsSecret:
+                    description: |-
+                      CredentialsSecret references the Secret containing storage credentials
+                      Optional for GCS Workload Identity or HDFS simple auth
+                    properties:
+                      accessKeyKey:
+                        default: access-key
+                        description: AccessKeyKey is the key in the Secret for the
+                          access key ID
                         type: string
-                      type:
-                        description: Type is the storage backend type
-                        enum:
-                        - s3
-                        - gcs
-                        - azure
-                        - hdfs
+                      name:
+                        description: Name of the Secret containing credentials
+                        type: string
+                      secretKeyKey:
+                        default: secret-key
+                        description: SecretKeyKey is the key in the Secret for the
+                          secret access key
                         type: string
                     required:
-                    - type
+                    - name
                     type: object
+                  endpoint:
+                    description: Endpoint is a custom S3 endpoint (for MinIO)
+                    type: string
+                  forcePathStyle:
+                    description: ForcePathStyle enables path-style S3 access (required
+                      for MinIO)
+                    type: boolean
+                  gcs:
+                    description: GCS contains GCS-specific backup configuration
+                    properties:
+                      project:
+                        description: Project is the GCP project ID
+                        type: string
+                    type: object
+                  hdfs:
+                    description: HDFS contains HDFS-specific backup configuration
+                    properties:
+                      path:
+                        description: Path is the HDFS directory path for backups
+                        type: string
+                      uri:
+                        description: |-
+                          URI is the HDFS namenode WebHDFS URI
+                          Example: "http://namenode:9870/webhdfs/v1"
+                        type: string
+                    required:
+                    - path
+                    - uri
+                    type: object
+                  prefix:
+                    default: '{{ .ClusterName }}/{{ .Namespace }}'
+                    description: |-
+                      Prefix is the path prefix within the bucket
+                      Supports Go templates: {{ .ClusterName }}, {{ .Namespace }}, {{ .Date }}
+                    type: string
+                  region:
+                    description: Region is the AWS region (S3 only)
+                    type: string
+                  type:
+                    description: Type is the storage backend type
+                    enum:
+                    - s3
+                    - gcs
+                    - azure
+                    - hdfs
+                    type: string
+                required:
+                - type
                 type: object
-                x-kubernetes-validations:
-                - message: set exactly one of backupRef and storage
-                  rule: has(self.backupRef) != has(self.storage)
-                - message: archive is required with storage
-                  rule: has(self.backupRef) || has(self.archive)
+              suspend:
+                description: Suspend stops scheduling new backups.
+                type: boolean
               timeout:
                 default: 30m
-                description: Timeout bounds the restore Job.
+                description: Timeout bounds one run.
                 type: string
             required:
             - clusterRef
-            - source
+            - storage
             type: object
-            x-kubernetes-validations:
-            - message: 'a restore cannot be changed: create another one'
-              rule: self == oldSelf
           status:
-            description: WazuhRestoreV5Status reports the restore.
+            description: WazuhBackupV5Status reports the runs of the backup.
             properties:
-              archive:
-                description: Archive is the archive restored.
-                type: string
-              completedAt:
-                format: date-time
-                type: string
               conditions:
                 items:
                   description: Condition contains details for one aspect of the current
@@ -368,14 +361,32 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              lastBackup:
+                description: LastBackup is the last archive written.
+                properties:
+                  completedAt:
+                    description: CompletedAt is when the upload finished.
+                    format: date-time
+                    type: string
+                  job:
+                    description: Job is the Job that wrote it.
+                    type: string
+                  name:
+                    description: Name is the archive file name under the storage prefix.
+                    type: string
+                required:
+                - name
+                type: object
+              lastFailedJob:
+                description: LastFailedJob is the last Job that failed.
+                type: string
               message:
                 type: string
+              observedGeneration:
+                format: int64
+                type: integer
               phase:
-                description: Phase is Pending, Stopping (the master is stopped), Restoring,
-                  Completed or Failed.
-                type: string
-              startedAt:
-                format: date-time
+                description: Phase is Pending, Scheduled, Running, Completed or Failed.
                 type: string
             type: object
         type: object
@@ -383,4 +394,3 @@ spec:
     storage: true
     subresources:
       status: {}
-{{- end }}

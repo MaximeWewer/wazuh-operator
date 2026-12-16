@@ -334,7 +334,7 @@ type WazuhClusterV5Status struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:subresource:scale:specpath=.spec.manager.workers.replicas,statuspath=.status.manager.workers.replicas,selectorpath=.status.manager.workers.selector
-// +kubebuilder:resource:shortName=wc5,categories=wazuh5
+// +kubebuilder:resource:path=wazuhclustersv5,shortName=wc5,categories=wazuh5
 // +kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.spec.version`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Indexer",type=integer,JSONPath=`.status.indexer.readyReplicas`

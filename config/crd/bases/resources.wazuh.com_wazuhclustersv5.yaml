@@ -4,7 +4,7 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: wazuhclusterv5s.resources.wazuh.com
+  name: wazuhclustersv5.resources.wazuh.com
 spec:
   group: resources.wazuh.com
   names:
@@ -12,7 +12,7 @@ spec:
     - wazuh5
     kind: WazuhClusterV5
     listKind: WazuhClusterV5List
-    plural: wazuhclusterv5s
+    plural: wazuhclustersv5
     shortNames:
     - wc5
     singular: wazuhclusterv5

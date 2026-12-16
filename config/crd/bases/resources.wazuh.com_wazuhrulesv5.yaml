@@ -4,30 +4,26 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: wazuhintegrationv5s.resources.wazuh.com
+  name: wazuhrulesv5.resources.wazuh.com
 spec:
   group: resources.wazuh.com
   names:
     categories:
     - wazuh5
-    kind: WazuhIntegrationV5
-    listKind: WazuhIntegrationV5List
-    plural: wazuhintegrationv5s
+    kind: WazuhRuleV5
+    listKind: WazuhRuleV5List
+    plural: wazuhrulesv5
     shortNames:
-    - wint5
-    singular: wazuhintegrationv5
+    - wrule5
+    singular: wazuhrulev5
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.clusterRef.name
-      name: Cluster
+    - jsonPath: .spec.integrationRef.name
+      name: Integration
       type: string
     - jsonPath: .status.phase
       name: Phase
-      type: string
-    - jsonPath: .status.id
-      name: ID
-      priority: 1
       type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
@@ -36,8 +32,8 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          WazuhIntegrationV5 is an integration of the Wazuh 5 Content Manager. It is
-          not the Wazuh 4 integration (integratord script). Alpha.
+          WazuhRuleV5 is a rule of the Wazuh 5 Content Manager. Rules run in the
+          indexer: they produce findings once a Security Analytics detector uses them. Alpha.
         properties:
           apiVersion:
             description: |-
@@ -57,54 +53,30 @@ spec:
           metadata:
             type: object
           spec:
-            description: |-
-              WazuhIntegrationV5Spec is a Wazuh 5 integration: the container of the
-              decoders, rules and KVDBs of one log source.
+            description: WazuhRuleV5Spec is a Wazuh 5 rule.
             properties:
-              author:
-                default: wazuh-operator
-                description: Author of the resource.
-                type: string
-              category:
-                default: other
-                description: Category of the log source, such as cloud-services or
-                  other.
-                type: string
-              clusterRef:
-                description: ClusterRef names the WazuhClusterV5 holding the integration.
+              integrationRef:
+                description: IntegrationRef names the integration of the rule.
                 properties:
                   name:
                     minLength: 1
                     type: string
-                  namespace:
-                    type: string
                 required:
                 - name
                 type: object
-              description:
-                type: string
-              documentation:
-                type: string
-              enabled:
-                default: true
-                type: boolean
-              references:
-                items:
-                  type: string
-                type: array
-              title:
-                description: |-
-                  Title is the name of the integration in the Content Manager, unique in
-                  the cluster; rules match it in logsource.product. Defaults to the
-                  object name.
-                maxLength: 128
-                pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
-                type: string
                 x-kubernetes-validations:
-                - message: title is immutable
+                - message: integrationRef is immutable
                   rule: self == oldSelf
+              rule:
+                description: |-
+                  Rule is the Sigma-like rule definition: metadata (title, unique in the
+                  cluster), enabled, status, level, logsource, detection, mitre,
+                  compliance. logsource.product defaults to the integration title.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
             required:
-            - clusterRef
+            - integrationRef
+            - rule
             type: object
           status:
             description: ContentV5Status is the state of a resource in the Content

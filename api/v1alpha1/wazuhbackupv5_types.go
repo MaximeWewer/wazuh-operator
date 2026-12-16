@@ -112,7 +112,7 @@ type WazuhBackupV5Status struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:shortName=wbk5,categories=wazuh5
+// +kubebuilder:resource:path=wazuhbackupsv5,shortName=wbk5,categories=wazuh5
 // +kubebuilder:printcolumn:name="Cluster",type=string,JSONPath=`.spec.clusterRef.name`
 // +kubebuilder:printcolumn:name="Schedule",type=string,JSONPath=`.spec.schedule`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
@@ -210,7 +210,7 @@ const (
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:shortName=wrs5,categories=wazuh5
+// +kubebuilder:resource:path=wazuhrestoresv5,shortName=wrs5,categories=wazuh5
 // +kubebuilder:printcolumn:name="Cluster",type=string,JSONPath=`.spec.clusterRef.name`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Archive",type=string,JSONPath=`.status.archive`

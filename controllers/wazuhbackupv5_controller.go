@@ -56,8 +56,8 @@ type WazuhBackupV5Reconciler struct {
 	Recorder record.EventRecorder
 }
 
-// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhbackupv5s,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhbackupv5s/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhbackupsv5,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhbackupsv5/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 

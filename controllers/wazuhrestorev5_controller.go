@@ -44,8 +44,8 @@ type WazuhRestoreV5Reconciler struct {
 	Recorder record.EventRecorder
 }
 
-// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhrestorev5s,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhrestorev5s/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhrestoresv5,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhrestoresv5/status,verbs=get;update;patch
 
 // Reconcile moves the restore through Stopping, Restoring and Completed or Failed.
 func (r *WazuhRestoreV5Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {

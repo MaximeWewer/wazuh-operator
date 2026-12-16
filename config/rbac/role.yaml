@@ -180,7 +180,7 @@ rules:
   - wazuhcdblists
   - wazuhcertificates
   - wazuhclusters
-  - wazuhclusterv5s
+  - wazuhclustersv5
   - wazuhdecoders
   - wazuhfilebeats
   - wazuhintegrations
@@ -221,18 +221,18 @@ rules:
   - wazuhcdblists/finalizers
   - wazuhcertificates/finalizers
   - wazuhclusters/finalizers
-  - wazuhclusterv5s/finalizers
+  - wazuhclustersv5/finalizers
   - wazuhdecoders/finalizers
-  - wazuhdecoderv5s/finalizers
+  - wazuhdecodersv5/finalizers
   - wazuhenrollmenttokens/finalizers
   - wazuhfilebeats/finalizers
   - wazuhintegrations/finalizers
-  - wazuhintegrationv5s/finalizers
+  - wazuhintegrationsv5/finalizers
   - wazuhkvdbs/finalizers
   - wazuhrestores/finalizers
   - wazuhroles/finalizers
   - wazuhrules/finalizers
-  - wazuhrulev5s/finalizers
+  - wazuhrulesv5/finalizers
   - wazuhusers/finalizers
   verbs:
   - update
@@ -258,23 +258,23 @@ rules:
   - wazuhagentgroupassignments/status
   - wazuhagentgroups/status
   - wazuhbackups/status
-  - wazuhbackupv5s/status
+  - wazuhbackupsv5/status
   - wazuhcdblists/status
   - wazuhcertificates/status
   - wazuhclusters/status
-  - wazuhclusterv5s/status
+  - wazuhclustersv5/status
   - wazuhdecoders/status
-  - wazuhdecoderv5s/status
+  - wazuhdecodersv5/status
   - wazuhenrollmenttokens/status
   - wazuhfilebeats/status
   - wazuhintegrations/status
-  - wazuhintegrationv5s/status
+  - wazuhintegrationsv5/status
   - wazuhkvdbs/status
   - wazuhrestores/status
-  - wazuhrestorev5s/status
+  - wazuhrestoresv5/status
   - wazuhroles/status
   - wazuhrules/status
-  - wazuhrulev5s/status
+  - wazuhrulesv5/status
   - wazuhusers/status
   verbs:
   - get
@@ -283,13 +283,13 @@ rules:
 - apiGroups:
   - resources.wazuh.com
   resources:
-  - wazuhbackupv5s
-  - wazuhdecoderv5s
+  - wazuhbackupsv5
+  - wazuhdecodersv5
   - wazuhenrollmenttokens
-  - wazuhintegrationv5s
+  - wazuhintegrationsv5
   - wazuhkvdbs
-  - wazuhrestorev5s
-  - wazuhrulev5s
+  - wazuhrestoresv5
+  - wazuhrulesv5
   verbs:
   - get
   - list

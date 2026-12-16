@@ -119,9 +119,9 @@ func (r *WazuhClusterV5Reconciler) indexerClient(ctx context.Context, c *wazuhv1
 	})
 }
 
-// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclusterv5s,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclusterv5s/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclusterv5s/finalizers,verbs=update
+// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclustersv5,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclustersv5/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclustersv5/finalizers,verbs=update
 // +kubebuilder:rbac:groups=batch,resources=cronjobs,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=autoscaling,resources=horizontalpodautoscalers,verbs=get;list;watch;create;update;patch;delete
 

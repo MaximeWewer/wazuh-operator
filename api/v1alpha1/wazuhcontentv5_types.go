@@ -96,7 +96,7 @@ type WazuhIntegrationV5Spec struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:shortName=wint5,categories=wazuh5
+// +kubebuilder:resource:path=wazuhintegrationsv5,shortName=wint5,categories=wazuh5
 // +kubebuilder:printcolumn:name="Cluster",type=string,JSONPath=`.spec.clusterRef.name`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="ID",type=string,JSONPath=`.status.id`,priority=1
@@ -143,7 +143,7 @@ type WazuhDecoderV5Spec struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:shortName=wdec5,categories=wazuh5
+// +kubebuilder:resource:path=wazuhdecodersv5,shortName=wdec5,categories=wazuh5
 // +kubebuilder:printcolumn:name="Integration",type=string,JSONPath=`.spec.integrationRef.name`
 // +kubebuilder:printcolumn:name="Root",type=boolean,JSONPath=`.spec.root`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
@@ -184,7 +184,7 @@ type WazuhRuleV5Spec struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:shortName=wrule5,categories=wazuh5
+// +kubebuilder:resource:path=wazuhrulesv5,shortName=wrule5,categories=wazuh5
 // +kubebuilder:printcolumn:name="Integration",type=string,JSONPath=`.spec.integrationRef.name`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`

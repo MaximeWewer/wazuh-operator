@@ -191,13 +191,13 @@ rules:
   - wazuhagentgroupassignments
   - wazuhcdblists
   - wazuhclusters
-  - wazuhclusterv5s
+  - wazuhclustersv5
   - wazuhenrollmenttokens
-  - wazuhbackupv5s
-  - wazuhrestorev5s
-  - wazuhintegrationv5s
-  - wazuhdecoderv5s
-  - wazuhrulev5s
+  - wazuhbackupsv5
+  - wazuhrestoresv5
+  - wazuhintegrationsv5
+  - wazuhdecodersv5
+  - wazuhrulesv5
   - wazuhkvdbs
   - wazuhcertificates
   - wazuhdecoders
@@ -239,13 +239,13 @@ rules:
   - wazuhagentgroupassignments/finalizers
   - wazuhcdblists/finalizers
   - wazuhclusters/finalizers
-  - wazuhclusterv5s/finalizers
+  - wazuhclustersv5/finalizers
   - wazuhenrollmenttokens/finalizers
-  - wazuhbackupv5s/finalizers
-  - wazuhrestorev5s/finalizers
-  - wazuhintegrationv5s/finalizers
-  - wazuhdecoderv5s/finalizers
-  - wazuhrulev5s/finalizers
+  - wazuhbackupsv5/finalizers
+  - wazuhrestoresv5/finalizers
+  - wazuhintegrationsv5/finalizers
+  - wazuhdecodersv5/finalizers
+  - wazuhrulesv5/finalizers
   - wazuhkvdbs/finalizers
   - wazuhcertificates/finalizers
   - wazuhdecoders/finalizers
@@ -281,13 +281,13 @@ rules:
   - wazuhagentgroupassignments/status
   - wazuhcdblists/status
   - wazuhclusters/status
-  - wazuhclusterv5s/status
+  - wazuhclustersv5/status
   - wazuhenrollmenttokens/status
-  - wazuhbackupv5s/status
-  - wazuhrestorev5s/status
-  - wazuhintegrationv5s/status
-  - wazuhdecoderv5s/status
-  - wazuhrulev5s/status
+  - wazuhbackupsv5/status
+  - wazuhrestoresv5/status
+  - wazuhintegrationsv5/status
+  - wazuhdecodersv5/status
+  - wazuhrulesv5/status
   - wazuhkvdbs/status
   - wazuhcertificates/status
   - wazuhdecoders/status
