@@ -162,6 +162,9 @@ once V1, V2 and V8 are validated on 5.0 images.
 
 - [ ] Unit and golden tests for both engines
 - [ ] e2e 4.14: fresh install, and operator upgrade without pod restart
+- [x] Credential rotation: desired passwords in `<name>-credentials`, the ones in use in
+  `<name>-credentials-applied`; indexer users by REST with the admin certificate, manager keystores,
+  Server API users with `rbac_control`; the indexer probes with the admin certificate
 - [ ] e2e 5.0: fresh install, scaling, certificate renewal, credential rotation
 - [ ] e2e v4 and v5 side by side under the same operator
 - [ ] e2e migration: 4.14 agent moved to 5.0 without enrolling again

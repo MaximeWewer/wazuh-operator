@@ -801,8 +801,17 @@ The operator generates them in the `<name>-credentials` Secret, unless
 `WAZUH_MANAGER_API_PASSWORD` and `WAZUH_MANAGER_WUI_PASSWORD`: 12 to 64 characters from
 `A-Z a-z 0-9 . , _ + : @ % ^ = ~ -`, with at least one of each class. The generated Secret
 is kept when the cluster is deleted, like the indexer volumes that hold the password hashes.
-Changing a password in the Secret does not rotate it. The manager nodes share a cluster key,
-generated once in `<name>-manager-cluster-key`.
+The manager nodes share a cluster key, generated once in `<name>-manager-cluster-key`.
+
+**Rotating a password.** Change it in the credentials Secret. Once the cluster is `Ready`, the
+operator sets the indexer users (`admin`, `kibanaserver`, `wazuh-manager`) through the security
+REST API with the admin certificate, writes the `wazuh-manager` password to the keystore of every
+manager node (all of them must be ready), and sets the Server API users (`wazuh`,
+`wazuh-internal-client`) with `rbac_control`. It then restarts the manager nodes when one of
+their passwords changed, and the dashboard when `kibanaserver` or `wazuh-internal-client` did;
+the indexer keeps running. `<name>-credentials-applied` holds the passwords in use, which the
+operator's own clients read: do not edit it. A `CredentialsRotated` event lists the rotated
+keys; a `CredentialsRotationFailed` event says what failed, and the operator retries.
 
 **Manager.** The operator renders `wazuh-manager.conf` from the spec; it is rewritten on every
 pod start, so edits inside the pod are lost. Services:
