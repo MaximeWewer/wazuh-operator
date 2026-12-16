@@ -53,8 +53,31 @@ func TestResolve(t *testing.T) {
 		t.Errorf("APICredentials not copied: %+v", got.APICredentials)
 	}
 
+	if got.HasDashboard {
+		t.Errorf("HasDashboard = true for a cluster without dashboard")
+	}
+
 	_, err = Resolve(context.Background(), c, wazuhv1.WazuhClusterRef{Name: "missing", Namespace: "wazuh"})
 	if !apierrors.IsNotFound(err) {
 		t.Errorf("missing cluster: got %v, want a NotFound error", err)
+	}
+}
+
+func TestFromWazuhClusterDashboard(t *testing.T) {
+	off := false
+	tests := []struct {
+		name      string
+		dashboard *wazuhv1.WazuhDashboardClusterSpec
+		has, tls  bool
+	}{
+		{"none", nil, false, false},
+		{"default", &wazuhv1.WazuhDashboardClusterSpec{}, true, true},
+		{"plain HTTP", &wazuhv1.WazuhDashboardClusterSpec{EnableSSL: &off}, true, false},
+	}
+	for _, tt := range tests {
+		got := FromWazuhCluster(&wazuhv1.WazuhCluster{Spec: wazuhv1.WazuhClusterSpec{Dashboard: tt.dashboard}})
+		if got.HasDashboard != tt.has || got.DashboardHTTPS != tt.tls {
+			t.Errorf("%s: HasDashboard=%v DashboardHTTPS=%v, want %v %v", tt.name, got.HasDashboard, got.DashboardHTTPS, tt.has, tt.tls)
+		}
 	}
 }

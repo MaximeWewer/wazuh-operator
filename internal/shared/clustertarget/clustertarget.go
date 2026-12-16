@@ -44,6 +44,12 @@ type Target struct {
 	// APICredentials, when set, replaces the operator-managed Wazuh API
 	// credentials secret.
 	APICredentials *wazuhv1.CredentialsSecretRef
+
+	// HasDashboard is true when the cluster deploys a dashboard.
+	HasDashboard bool
+
+	// DashboardHTTPS is true when the dashboard serves HTTPS (the default).
+	DashboardHTTPS bool
 }
 
 // NamespacedName returns the key of the cluster resource.
@@ -70,6 +76,10 @@ func FromWazuhCluster(cluster *wazuhv1.WazuhCluster) *Target {
 	}
 	if cluster.Spec.Manager != nil && cluster.Spec.Manager.APICredentials != nil {
 		t.APICredentials = cluster.Spec.Manager.APICredentials.DeepCopy()
+	}
+	if d := cluster.Spec.Dashboard; d != nil {
+		t.HasDashboard = true
+		t.DashboardHTTPS = d.EnableSSL == nil || *d.EnableSSL
 	}
 	return t
 }

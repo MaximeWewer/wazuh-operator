@@ -34,6 +34,7 @@ import (
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	"github.com/MaximeWewer/wazuh-operator/internal/opensearch/config"
 	"github.com/MaximeWewer/wazuh-operator/internal/opensearch/security"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/clustertarget"
 	"github.com/MaximeWewer/wazuh-operator/internal/telemetry"
 	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
 )
@@ -183,13 +184,13 @@ func (r *AuthConfigReconciler) Reconcile(ctx context.Context, authConfig *wazuhv
 // resolved. Best effort: a missing version simply makes the auth builder fall back to the
 // version-agnostic routing (JWKS via the openid authenticator).
 func (r *AuthConfigReconciler) clusterWazuhVersion(ctx context.Context, name, namespace string) string {
-	cluster := &wazuhv1.WazuhCluster{}
-	if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, cluster); err != nil {
+	cluster, err := clustertarget.Resolve(ctx, r.Client, wazuhv1.WazuhClusterRef{Name: name, Namespace: namespace})
+	if err != nil {
 		logf.FromContext(ctx).V(1).Info("Could not resolve target cluster version for auth routing",
 			"cluster", name, "namespace", namespace, "err", err)
 		return ""
 	}
-	return cluster.Spec.Version
+	return cluster.Version
 }
 
 // recordEvent emits an event if the recorder is available

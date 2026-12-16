@@ -29,6 +29,7 @@ import (
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	"github.com/MaximeWewer/wazuh-operator/internal/opensearch/api"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/clustertarget"
 	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
 )
 
@@ -59,19 +60,23 @@ func NewOpenSearchClientFactory(k8sClient client.Client) *OpenSearchClientFactor
 
 // GetClient returns an authenticated OpenSearch client for a cluster by reference
 func (f *OpenSearchClientFactory) GetClient(ctx context.Context, clusterRef types.NamespacedName) (*api.Client, error) {
-	// Get the WazuhCluster
-	var cluster wazuhv1.WazuhCluster
-	if err := f.k8sClient.Get(ctx, clusterRef, &cluster); err != nil {
+	target, err := clustertarget.Resolve(ctx, f.k8sClient, wazuhv1.WazuhClusterRef{Name: clusterRef.Name, Namespace: clusterRef.Namespace})
+	if err != nil {
 		return nil, fmt.Errorf("failed to get WazuhCluster %s: %w", clusterRef, err)
 	}
 
-	return f.GetClientForCluster(ctx, &cluster)
+	return f.getClient(ctx, target)
 }
 
 // GetClientForCluster returns an authenticated OpenSearch client using cluster object directly.
+func (f *OpenSearchClientFactory) GetClientForCluster(ctx context.Context, cluster *wazuhv1.WazuhCluster) (*api.Client, error) {
+	return f.getClient(ctx, clustertarget.FromWazuhCluster(cluster))
+}
+
+// getClient returns an authenticated OpenSearch client for a cluster target.
 // Clients are cached and reused across calls; a new client is created only when
 // credentials or CA certificate change.
-func (f *OpenSearchClientFactory) GetClientForCluster(ctx context.Context, cluster *wazuhv1.WazuhCluster) (*api.Client, error) {
+func (f *OpenSearchClientFactory) getClient(ctx context.Context, cluster *clustertarget.Target) (*api.Client, error) {
 	// Get credentials from secret
 	username, password, err := f.getCredentials(ctx, cluster)
 	if err != nil {
@@ -119,7 +124,7 @@ func (f *OpenSearchClientFactory) GetClientForCluster(ctx context.Context, clust
 }
 
 // getCredentials retrieves admin credentials from the indexer-credentials secret
-func (f *OpenSearchClientFactory) getCredentials(ctx context.Context, cluster *wazuhv1.WazuhCluster) (username, password string, err error) {
+func (f *OpenSearchClientFactory) getCredentials(ctx context.Context, cluster *clustertarget.Target) (username, password string, err error) {
 	secretName := constants.IndexerCredentialsName(cluster.Name)
 	secretKey := types.NamespacedName{
 		Name:      secretName,
@@ -145,7 +150,7 @@ func (f *OpenSearchClientFactory) getCredentials(ctx context.Context, cluster *w
 }
 
 // getCACertificate retrieves the CA certificate from the indexer-certs secret
-func (f *OpenSearchClientFactory) getCACertificate(ctx context.Context, cluster *wazuhv1.WazuhCluster) ([]byte, error) {
+func (f *OpenSearchClientFactory) getCACertificate(ctx context.Context, cluster *clustertarget.Target) ([]byte, error) {
 	secretName := constants.IndexerCertsName(cluster.Name)
 	secretKey := types.NamespacedName{
 		Name:      secretName,
@@ -166,7 +171,7 @@ func (f *OpenSearchClientFactory) getCACertificate(ctx context.Context, cluster 
 }
 
 // buildServiceURL builds the internal service URL for the indexer
-func (f *OpenSearchClientFactory) buildServiceURL(cluster *wazuhv1.WazuhCluster) string {
+func (f *OpenSearchClientFactory) buildServiceURL(cluster *clustertarget.Target) string {
 	// Format: https://{cluster-name}-indexer.{namespace}.svc.cluster.local:9200
 	return fmt.Sprintf("https://%s:%d",
 		constants.IndexerServiceFQDN(cluster.Name, cluster.Namespace),
@@ -177,22 +182,22 @@ func (f *OpenSearchClientFactory) buildServiceURL(cluster *wazuhv1.WazuhCluster)
 // GetConnectionInfoForRef returns raw connection parameters for a cluster
 // addressed by a WazuhClusterRef (mandatory name and namespace). Cross-namespace safe.
 func (f *OpenSearchClientFactory) GetConnectionInfoForRef(ctx context.Context, ref wazuhv1.WazuhClusterRef) (baseURL, username, password string, caCert []byte, err error) {
-	var cluster wazuhv1.WazuhCluster
-	if err := f.k8sClient.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}, &cluster); err != nil {
+	cluster, err := clustertarget.Resolve(ctx, f.k8sClient, ref)
+	if err != nil {
 		return "", "", "", nil, fmt.Errorf("failed to get WazuhCluster %s/%s: %w", ref.Namespace, ref.Name, err)
 	}
 
-	username, password, err = f.getCredentials(ctx, &cluster)
+	username, password, err = f.getCredentials(ctx, cluster)
 	if err != nil {
 		return "", "", "", nil, fmt.Errorf("failed to get credentials: %w", err)
 	}
 
-	caCert, err = f.getCACertificate(ctx, &cluster)
+	caCert, err = f.getCACertificate(ctx, cluster)
 	if err != nil {
 		return "", "", "", nil, fmt.Errorf("failed to get CA certificate: %w", err)
 	}
 
-	baseURL = f.buildServiceURL(&cluster)
+	baseURL = f.buildServiceURL(cluster)
 	return baseURL, username, password, caCert, nil
 }
 
@@ -200,75 +205,6 @@ func (f *OpenSearchClientFactory) GetConnectionInfoForRef(ctx context.Context, r
 // addressed by a WazuhClusterRef. Cross-namespace safe.
 func (f *OpenSearchClientFactory) GetClientForClusterRef(ctx context.Context, ref wazuhv1.WazuhClusterRef) (*api.Client, error) {
 	return f.GetClient(ctx, types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace})
-}
-
-// GetConnectionInfo returns raw connection parameters for a cluster.
-// This is used by old-pattern reconcilers that create their own HTTP adapters.
-func (f *OpenSearchClientFactory) GetConnectionInfo(ctx context.Context, clusterRef wazuhv1.WazuhClusterReference, resourceNamespace string) (baseURL, username, password string, caCert []byte, err error) {
-	// Determine namespace
-	namespace := clusterRef.Namespace
-	if namespace == "" {
-		namespace = resourceNamespace
-	}
-
-	// Get the WazuhCluster
-	var cluster wazuhv1.WazuhCluster
-	if err := f.k8sClient.Get(ctx, types.NamespacedName{Name: clusterRef.Name, Namespace: namespace}, &cluster); err != nil {
-		return "", "", "", nil, fmt.Errorf("failed to get WazuhCluster %s/%s: %w", namespace, clusterRef.Name, err)
-	}
-
-	// Get credentials
-	username, password, err = f.getCredentials(ctx, &cluster)
-	if err != nil {
-		return "", "", "", nil, fmt.Errorf("failed to get credentials: %w", err)
-	}
-
-	// Get CA certificate
-	caCert, err = f.getCACertificate(ctx, &cluster)
-	if err != nil {
-		return "", "", "", nil, fmt.Errorf("failed to get CA certificate: %w", err)
-	}
-
-	// Build the service URL
-	baseURL = f.buildServiceURL(&cluster)
-
-	return baseURL, username, password, caCert, nil
-}
-
-// GetClientForRef returns an authenticated OpenSearch client for a cluster reference.
-// This is used by new-pattern reconcilers that use the api.Client directly.
-func (f *OpenSearchClientFactory) GetClientForRef(ctx context.Context, clusterRef wazuhv1.WazuhClusterReference, resourceNamespace string) (*api.Client, error) {
-	// Determine namespace
-	namespace := clusterRef.Namespace
-	if namespace == "" {
-		namespace = resourceNamespace
-	}
-
-	return f.GetClient(ctx, types.NamespacedName{Name: clusterRef.Name, Namespace: namespace})
-}
-
-// GetClientWithCustomCredentials creates a client with specific credentials (for testing specific users).
-// These clients are NOT cached because they use non-standard credentials.
-func (f *OpenSearchClientFactory) GetClientWithCustomCredentials(ctx context.Context, cluster *wazuhv1.WazuhCluster, username, password string) (*api.Client, error) {
-	// Get CA certificate from secret
-	caCert, err := f.getCACertificate(ctx, cluster)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get CA certificate: %w", err)
-	}
-
-	// Build the service URL
-	baseURL := f.buildServiceURL(cluster)
-
-	// Create the client
-	config := api.ClientConfig{
-		BaseURL:  baseURL,
-		Username: username,
-		Password: password,
-		CACert:   caCert,
-		Insecure: false,
-	}
-
-	return api.NewClient(config)
 }
 
 // computeCredsHash produces a short hash over the material that determines
@@ -297,22 +233,22 @@ type DashboardConnectionInfo struct {
 // GetDashboardConnectionInfoForRef returns the Dashboards API connection info for a cluster
 // addressed by a WazuhClusterRef. It fails when the cluster has no dashboard.
 func (f *OpenSearchClientFactory) GetDashboardConnectionInfoForRef(ctx context.Context, ref wazuhv1.WazuhClusterRef) (*DashboardConnectionInfo, error) {
-	var cluster wazuhv1.WazuhCluster
-	if err := f.k8sClient.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}, &cluster); err != nil {
+	cluster, err := clustertarget.Resolve(ctx, f.k8sClient, ref)
+	if err != nil {
 		return nil, fmt.Errorf("failed to get WazuhCluster %s/%s: %w", ref.Namespace, ref.Name, err)
 	}
-	if cluster.Spec.Dashboard == nil {
+	if !cluster.HasDashboard {
 		return nil, fmt.Errorf("WazuhCluster %s/%s has no dashboard", ref.Namespace, ref.Name)
 	}
 
-	username, password, err := f.getCredentials(ctx, &cluster)
+	username, password, err := f.getCredentials(ctx, cluster)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get credentials: %w", err)
 	}
 
 	info := &DashboardConnectionInfo{Username: username, Password: password}
 	host := constants.DashboardServiceFQDN(cluster.Name, cluster.Namespace)
-	if cluster.Spec.Dashboard.EnableSSL != nil && !*cluster.Spec.Dashboard.EnableSSL {
+	if !cluster.DashboardHTTPS {
 		info.BaseURL = fmt.Sprintf("http://%s:%d", host, constants.PortDashboardHTTP)
 		return info, nil
 	}
