@@ -9,6 +9,7 @@ Documentation for developers working on the Wazuh Operator.
 - [Operator Design](architecture/operator-design.md) - Overall operator architecture
 - [Reconciliation Flow](architecture/reconciliation-flow.md) - How reconciliation works
 - [Certificate Reconciliation](architecture/certificate-reconciliation.md) - TLS certificate internals
+- [Wazuh 5 Support Plan](architecture/wazuh-v5-plan.md) - Decisions, open points and progress
 
 ### Testing
 
