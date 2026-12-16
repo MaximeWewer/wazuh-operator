@@ -65,6 +65,8 @@ var managerDirs = [][2]string{
 	{"queue", managerHome + "/queue"},
 	{"multigroups", managerHome + "/var/multigroups"},
 	{"data", managerHome + "/data"},
+	// wazuh-db snapshots of global.db, the fallback of a backup without sqlite3.
+	{"backup", managerHome + "/backup"},
 }
 
 // ManagerParams are the inputs of one manager StatefulSet.
@@ -191,6 +193,8 @@ func managerPrepareScript() string {
 		inst("0660", "/config/"+managerConfFile, "/pvc/etc/"+managerConfFile),
 		// authd generates a random password when the file is missing: write the known one.
 		fmt.Sprintf("install -o %[1]d -g %[1]d -m 0640 /enrollment/%[2]s /pvc/etc/authd.pass", serviceGID, KeyEnrollmentPassword),
+		// The image ships backup/ as root:wazuh-manager and backup/db as wazuh-manager.
+		fmt.Sprintf("install -d -o 0 -g %[1]d -m 0750 /pvc/backup && install -d -o %[1]d -g %[1]d -m 0750 /pvc/backup/db", serviceGID),
 		"install -d -o 0 -g "+fmt.Sprint(serviceGID)+" -m 0750 /pvc/etc/certs",
 		"install -d -o 0 -g 0 -m 0700 /pvc/etc/ca",
 		inst("0640", "/certs-raw/"+KeyRootCA, "/pvc/etc/certs/root-ca.pem"),
@@ -232,6 +236,7 @@ func BuildManagerStatefulSet(p ManagerParams) *appsv1.StatefulSet {
 		{Name: volEnrollment, MountPath: "/enrollment", ReadOnly: true},
 		{Name: volData, MountPath: "/pvc/etc", SubPath: "etc"},
 		{Name: volData, MountPath: "/pvc/data", SubPath: "data"},
+		{Name: volData, MountPath: "/pvc/backup", SubPath: "backup"},
 	}
 	mounts := []corev1.VolumeMount{{Name: volCredentials, MountPath: "/run/secrets", ReadOnly: true}}
 	for _, d := range managerDirs {
