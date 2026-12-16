@@ -222,13 +222,13 @@ func (r *WazuhAPIAgentGroupAssignmentReconciler) Reconcile(ctx context.Context, 
 func (r *WazuhAPIAgentGroupAssignmentReconciler) reconcileForCluster(
 	ctx context.Context,
 	assignment *wazuhv1.WazuhAgentGroupAssignment,
-	ref wazuhv1.WazuhClusterRef,
+	ref wazuhv1.ClusterTargetRef,
 	sel compiledSelector,
 	selErr error,
 	st *wazuhv1.AgentGroupAssignmentClusterStatus,
 ) error {
 	clusterNN := types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}
-	cluster, err := clustertarget.Resolve(ctx, r.Client, wazuhv1.ClusterTargetRef{WazuhClusterRef: ref})
+	cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
 	if err != nil {
 		if errors.IsNotFound(err) {
 			st.Phase = wazuhv1.WazuhRBACPhasePending
@@ -334,7 +334,7 @@ func (r *WazuhAPIAgentGroupAssignmentReconciler) Delete(ctx context.Context, ass
 	var retryErr error
 
 	for _, ref := range assignment.Spec.ClusterRefs {
-		cluster, err := clustertarget.Resolve(ctx, r.Client, wazuhv1.ClusterTargetRef{WazuhClusterRef: ref})
+		cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
 		if err != nil {
 			// Cluster is gone: nothing to clean up, do not block finalizer.
 			log.Info("Cluster not found during delete, skipping API cleanup", "cluster", ref.Name)

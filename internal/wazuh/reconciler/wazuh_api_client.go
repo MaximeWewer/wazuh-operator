@@ -33,6 +33,9 @@ import (
 
 // wazuhAPIBaseURL is the Wazuh Manager API URL of a cluster: its master service.
 func wazuhAPIBaseURL(t *clustertarget.Target) string {
+	if t.APIURL != "" {
+		return t.APIURL
+	}
 	return fmt.Sprintf("https://%s:%d",
 		dns.ServiceFQDN(t.Name+"-manager-master", t.Namespace), constants.PortManagerAPI)
 }
@@ -44,18 +47,33 @@ func buildWazuhAPIClient(ctx context.Context, c client.Client, t *clustertarget.
 		return nil, fmt.Errorf("failed to get Wazuh API credentials: %w", err)
 	}
 
-	return adapters.SharedWazuhAPIAdapter(adapters.WazuhAPIConfig{
+	cfg := adapters.WazuhAPIConfig{
 		BaseURL:  wazuhAPIBaseURL(t),
 		Username: username,
 		Password: password,
 		Insecure: true,
-	}), nil
+	}
+	if t.APICARef != nil {
+		ca, err := t.ReadSecretKey(ctx, c, *t.APICARef)
+		if err != nil {
+			return nil, fmt.Errorf("server API CA: %w", err)
+		}
+		cfg.CACert, cfg.Insecure = ca, false
+	}
+	return adapters.SharedWazuhAPIAdapter(cfg), nil
 }
 
 // getWazuhAPICredentials resolves the Wazuh API credentials for the cluster,
 // preferring an explicit API credentials secret and falling back to the
 // operator-managed default API credentials secret.
 func getWazuhAPICredentials(ctx context.Context, c client.Client, t *clustertarget.Target) (string, string, error) {
+	if t.APIPasswordRef != nil {
+		password, err := t.ReadSecretKey(ctx, c, *t.APIPasswordRef)
+		if err != nil {
+			return "", "", err
+		}
+		return t.APIUsername, string(password), nil
+	}
 	if t.APICredentials != nil {
 		secretName := t.APICredentials.GetSecretName()
 		if secretName != "" {

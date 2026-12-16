@@ -104,3 +104,11 @@ func IndexerURL(n Names, namespace string) string {
 func DashboardURL(n Names, namespace string) string {
 	return "https://" + n.Dashboard() + "." + namespace + ".svc:" + strconv.Itoa(portDashboardService)
 }
+
+// ManagerAPIUser is the Server API administrator of the 5.0 images.
+const ManagerAPIUser = "wazuh"
+
+// ManagerAPIURL is the in-cluster URL of the Server API, a name its certificate carries.
+func ManagerAPIURL(n Names, namespace string) string {
+	return "https://" + n.ManagerAPI() + "." + namespace + ".svc:" + strconv.Itoa(portManagerAPI)
+}

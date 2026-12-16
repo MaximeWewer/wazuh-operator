@@ -127,6 +127,13 @@ func TestResolveDispatchesOnKind(t *testing.T) {
 		v5.DashboardBaseURL() != "https://v5-dashboard.wazuh.svc:443" || !v5.HasDashboard || v5.APICredentials != nil {
 		t.Errorf("v5 target %+v", v5)
 	}
+	if v5.APIURL != "https://v5-manager-api.wazuh.svc:55000" || v5.APIUsername != "wazuh" ||
+		v5.APIPasswordRef == nil || v5.APIPasswordRef.Keys[0] != "WAZUH_MANAGER_API_PASSWORD" || v5.APICARef == nil {
+		t.Errorf("v5 Server API target %+v", v5)
+	}
+	if v4.APIURL != "" || v4.APIPasswordRef != nil || v4.APICARef != nil {
+		t.Errorf("v4 Server API target must keep its own logic: %+v", v4)
+	}
 	user, pw, err := v5.AdminCredentials(ctx, c)
 	if err != nil || user != "admin" || pw != "pw" {
 		t.Errorf("v5 credentials %q %q %v", user, pw, err)

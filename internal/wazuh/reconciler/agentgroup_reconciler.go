@@ -189,13 +189,13 @@ func (r *AgentGroupReconciler) reconcileForCluster(
 	ctx context.Context,
 	group *wazuhv1.WazuhAgentGroup,
 	groupName string,
-	ref wazuhv1.WazuhClusterRef,
+	ref wazuhv1.ClusterTargetRef,
 	st *wazuhv1.AgentGroupClusterStatus,
 ) error {
 	log := logf.FromContext(ctx).WithValues("cluster", ref.Name, "clusterNamespace", ref.Namespace)
 
 	clusterKeyNN := types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}
-	cluster, err := clustertarget.Resolve(ctx, r.Client, wazuhv1.ClusterTargetRef{WazuhClusterRef: ref})
+	cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
 	if err != nil {
 		if errors.IsNotFound(err) {
 			st.Phase = wazuhv1.AgentGroupPhasePending
@@ -266,7 +266,15 @@ func (r *AgentGroupReconciler) reconcileForCluster(
 		}
 	}
 
-	if err := r.reconcileFilesConfigMap(ctx, group, ref); err != nil {
+	// Group files reach Wazuh 4 managers through a mounted ConfigMap; Wazuh 5 managers
+	// do not mount it.
+	if ref.ClusterKind() != wazuhv1.ClusterKindWazuhCluster {
+		if len(group.Spec.Files) > 0 {
+			st.Phase = wazuhv1.AgentGroupPhaseFailed
+			st.Message = "spec.files is not supported on a WazuhClusterV5"
+			return fmt.Errorf("%s", st.Message)
+		}
+	} else if err := r.reconcileFilesConfigMap(ctx, group, ref); err != nil {
 		st.Phase = wazuhv1.AgentGroupPhaseFailed
 		st.Message = fmt.Sprintf("Failed to reconcile files ConfigMap: %v", err)
 		return err
@@ -304,7 +312,7 @@ func (r *AgentGroupReconciler) Delete(ctx context.Context, group *wazuhv1.WazuhA
 		// finalizer is kept and the delete is retried, instead of silently leaking the group.
 		if groupName != "default" {
 			clusterKeyNN := types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}
-			if cluster, err := clustertarget.Resolve(ctx, r.Client, wazuhv1.ClusterTargetRef{WazuhClusterRef: ref}); err != nil {
+			if cluster, err := clustertarget.Resolve(ctx, r.Client, ref); err != nil {
 				if errors.IsNotFound(err) {
 					// The cluster itself is gone, so the group went with it: nothing to delete.
 					log.Info("Cluster not found during delete, skipping API cleanup", "cluster", clusterKeyNN)
@@ -329,7 +337,7 @@ func (r *AgentGroupReconciler) Delete(ctx context.Context, group *wazuhv1.WazuhA
 	// StatefulSets no longer mount it: a manager pod starting with a missing or emptied
 	// file would not come up.
 	cmName := agentGroupFilesConfigMapName(group.Namespace, group.Name)
-	if err := deleteContentConfigMap(ctx, r.Client, group.Spec.ClusterRefs, cmName); err != nil {
+	if err := deleteContentConfigMap(ctx, r.Client, wazuh4Refs(group.Spec.ClusterRefs), cmName); err != nil {
 		if len(cleanupErrs) == 0 {
 			return err // e.g. ErrContentStillMounted, retried by the controller
 		}
@@ -419,7 +427,7 @@ func clusterKey(name, namespace string) string {
 func (r *AgentGroupReconciler) reconcileFilesConfigMap(
 	ctx context.Context,
 	group *wazuhv1.WazuhAgentGroup,
-	ref wazuhv1.WazuhClusterRef,
+	ref wazuhv1.ClusterTargetRef,
 ) error {
 	log := logf.FromContext(ctx)
 	cmName := agentGroupFilesConfigMapName(group.Namespace, group.Name)

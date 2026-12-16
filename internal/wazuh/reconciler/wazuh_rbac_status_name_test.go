@@ -20,7 +20,7 @@ func TestRBACStatusReportsEffectiveName(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = wazuhv1.AddToScheme(scheme)
-	refs := []wazuhv1.WazuhClusterRef{{Name: "missing", Namespace: "ns"}}
+	refs := []wazuhv1.ClusterTargetRef{{WazuhClusterRef: wazuhv1.WazuhClusterRef{Name: "missing", Namespace: "ns"}}}
 
 	t.Run("role", func(t *testing.T) {
 		for _, tt := range []struct{ specName, want string }{{"", "soc-viewer"}, {"custom", "custom"}} {

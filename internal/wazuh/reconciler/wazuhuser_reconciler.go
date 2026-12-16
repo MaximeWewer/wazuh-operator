@@ -188,13 +188,13 @@ func (r *WazuhAPIUserReconciler) reconcileForCluster(
 	ctx context.Context,
 	user *wazuhv1.WazuhUser,
 	username, password string,
-	ref wazuhv1.WazuhClusterRef,
+	ref wazuhv1.ClusterTargetRef,
 	st *wazuhv1.WazuhRBACClusterStatus,
 ) error {
 	log := logf.FromContext(ctx).WithValues("cluster", ref.Name, "clusterNamespace", ref.Namespace)
 
 	clusterNN := types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}
-	cluster, err := clustertarget.Resolve(ctx, r.Client, wazuhv1.ClusterTargetRef{WazuhClusterRef: ref})
+	cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
 	if err != nil {
 		if errors.IsNotFound(err) {
 			st.Phase = wazuhv1.WazuhRBACPhasePending
@@ -311,7 +311,7 @@ func (r *WazuhAPIUserReconciler) Delete(ctx context.Context, user *wazuhv1.Wazuh
 		if st.UserID < adapters.ReservedRBACIDThreshold {
 			continue
 		}
-		cluster, err := clustertarget.Resolve(ctx, r.Client, wazuhv1.ClusterTargetRef{WazuhClusterRef: ref})
+		cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
 		if err != nil {
 			if errors.IsNotFound(err) {
 				// The cluster itself is gone, so the user went with it: nothing to delete.

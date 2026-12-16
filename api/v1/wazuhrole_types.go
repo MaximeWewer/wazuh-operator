@@ -25,7 +25,7 @@ import (
 // The role, its inline policies and its auth-context rules are pushed to the
 // Wazuh Manager API (port 55000) on each target cluster.
 type WazuhRoleSpec struct {
-	// ClusterRefs lists the WazuhCluster instances this role targets.
+	// ClusterRefs lists the clusters this role targets: WazuhCluster, or WazuhClusterV5 with kind.
 	// Each entry must specify both name and namespace. The CR itself can live
 	// in any namespace.
 	// +kubebuilder:validation:Required
@@ -33,7 +33,7 @@ type WazuhRoleSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// RoleName is the Wazuh API role name. Defaults to metadata.name.
 	// Use a distinct name to avoid colliding with reserved Wazuh roles.

@@ -66,6 +66,15 @@ type Target struct {
 	// DashboardHTTPS is true when the dashboard serves HTTPS (the default).
 	DashboardHTTPS bool
 
+	// APIURL is the in-cluster URL of the Server API; empty means the Wazuh 4 master
+	// Service (the caller computes it).
+	APIURL string
+	// APIUsername and APIPasswordRef, when set, are the Server API credentials,
+	// verified against APICARef. Wazuh 5 only; Wazuh 4 uses APICredentials.
+	APIUsername    string
+	APIPasswordRef *SecretKeyRef
+	APICARef       *SecretKeyRef
+
 	// IndexerURL is the in-cluster URL of the indexer REST API; empty means the
 	// Wazuh 4 service name (see IndexerBaseURL).
 	IndexerURL string
@@ -162,8 +171,7 @@ func (t *Target) DashboardBaseURL() string {
 	return fmt.Sprintf("%s://%s:%d", scheme, constants.DashboardServiceFQDN(t.Name, t.Namespace), constants.PortDashboardHTTP)
 }
 
-// FromWazuhClusterV5 returns the target of a Wazuh 5 cluster. It has no Server API
-// credentials yet: the manager comes in a later release.
+// FromWazuhClusterV5 returns the target of a Wazuh 5 cluster.
 func FromWazuhClusterV5(cluster *wazuhv1alpha1.WazuhClusterV5) *Target {
 	n := wazuh5.NamesFor(cluster.Name)
 	credentials := cluster.Spec.CredentialsSecretName
@@ -184,6 +192,10 @@ func FromWazuhClusterV5(cluster *wazuhv1alpha1.WazuhClusterV5) *Target {
 		IndexerCARef:     *ca,
 		DashboardURL:     wazuh5.DashboardURL(n, cluster.Namespace),
 		DashboardCARef:   ca,
+		APIURL:           wazuh5.ManagerAPIURL(n, cluster.Namespace),
+		APIUsername:      wazuh5.ManagerAPIUser,
+		APIPasswordRef:   &SecretKeyRef{Name: credentials, Keys: []string{wazuh5.KeyManagerAPI}},
+		APICARef:         ca,
 	}
 }
 

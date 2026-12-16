@@ -36,14 +36,14 @@ import (
 // as-is on the next global reconcile; only a finalizer delete actively reverts
 // this CR's own group contributions.
 type WazuhAgentGroupAssignmentSpec struct {
-	// ClusterRefs lists the WazuhCluster instances this assignment targets.
+	// ClusterRefs lists the clusters this assignment targets: WazuhCluster, or WazuhClusterV5 with kind.
 	// Each entry must specify both name and namespace.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinItems=1
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// Groups is the exact set of groups every matched agent must belong to.
 	// Membership is authoritative: groups on an agent that are not listed here

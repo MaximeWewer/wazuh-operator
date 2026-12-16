@@ -6465,7 +6465,7 @@ func (in *WazuhAgentGroupAssignmentSpec) DeepCopyInto(out *WazuhAgentGroupAssign
 	*out = *in
 	if in.ClusterRefs != nil {
 		in, out := &in.ClusterRefs, &out.ClusterRefs
-		*out = make([]WazuhClusterRef, len(*in))
+		*out = make([]ClusterTargetRef, len(*in))
 		copy(*out, *in)
 	}
 	if in.Groups != nil {
@@ -6552,7 +6552,7 @@ func (in *WazuhAgentGroupSpec) DeepCopyInto(out *WazuhAgentGroupSpec) {
 	*out = *in
 	if in.ClusterRefs != nil {
 		in, out := &in.ClusterRefs, &out.ClusterRefs
-		*out = make([]WazuhClusterRef, len(*in))
+		*out = make([]ClusterTargetRef, len(*in))
 		copy(*out, *in)
 	}
 	if in.Files != nil {
@@ -8779,7 +8779,7 @@ func (in *WazuhRoleSpec) DeepCopyInto(out *WazuhRoleSpec) {
 	*out = *in
 	if in.ClusterRefs != nil {
 		in, out := &in.ClusterRefs, &out.ClusterRefs
-		*out = make([]WazuhClusterRef, len(*in))
+		*out = make([]ClusterTargetRef, len(*in))
 		copy(*out, *in)
 	}
 	if in.Policies != nil {
@@ -9034,7 +9034,7 @@ func (in *WazuhUserSpec) DeepCopyInto(out *WazuhUserSpec) {
 	*out = *in
 	if in.ClusterRefs != nil {
 		in, out := &in.ClusterRefs, &out.ClusterRefs
-		*out = make([]WazuhClusterRef, len(*in))
+		*out = make([]ClusterTargetRef, len(*in))
 		copy(*out, *in)
 	}
 	if in.PasswordSecret != nil {

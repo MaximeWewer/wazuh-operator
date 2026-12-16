@@ -98,3 +98,15 @@ func managersReleasedConfigMap(ctx context.Context, c client.Client, ref wazuhv1
 	}
 	return true, nil
 }
+
+// wazuh4Refs returns the WazuhCluster references of refs: content ConfigMaps exist for
+// Wazuh 4 clusters only.
+func wazuh4Refs(refs []wazuhv1.ClusterTargetRef) []wazuhv1.WazuhClusterRef {
+	var out []wazuhv1.WazuhClusterRef
+	for _, r := range refs {
+		if r.ClusterKind() == wazuhv1.ClusterKindWazuhCluster {
+			out = append(out, r.WazuhClusterRef)
+		}
+	}
+	return out
+}
