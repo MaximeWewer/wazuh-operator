@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -39,8 +40,11 @@ import (
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	wazuhv1alpha1 "github.com/MaximeWewer/wazuh-operator/api/v1alpha1"
+	"github.com/MaximeWewer/wazuh-operator/internal/adapters"
 	"github.com/MaximeWewer/wazuh-operator/internal/opensearch/security"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/clustertarget"
 	"github.com/MaximeWewer/wazuh-operator/internal/shared/patch"
+	wazuhreconciler "github.com/MaximeWewer/wazuh-operator/internal/wazuh/reconciler"
 	"github.com/MaximeWewer/wazuh-operator/internal/wazuh5"
 	"github.com/MaximeWewer/wazuh-operator/pkg/versions"
 )
@@ -68,8 +72,32 @@ type WazuhClusterV5Reconciler struct {
 	client.Client
 	Scheme   *runtime.Scheme
 	Recorder record.EventRecorder
+	// WorkerQueues returns the events a manager node holds but has not indexed yet;
+	// tests replace it.
+	WorkerQueues func(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5, node string) (int64, error)
+	// Now returns the current time; tests replace it.
+	Now func() time.Time
 	// IndexerClient returns an OpenSearch client of the cluster; tests replace it.
 	IndexerClient func(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5) (wazuh5.IndexerHTTP, error)
+}
+
+// workerQueues reads the queued events of a manager node through the Server API.
+func (r *WazuhClusterV5Reconciler) workerQueues(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5, node string) (int64, error) {
+	if r.WorkerQueues != nil {
+		return r.WorkerQueues(ctx, c, node)
+	}
+	api, err := wazuhreconciler.NewWazuhAPIClient(ctx, r.Client, clustertarget.FromWazuhClusterV5(c))
+	if err != nil {
+		return 0, err
+	}
+	return api.GetNodeQueuedEvents(ctx, node)
+}
+
+func (r *WazuhClusterV5Reconciler) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
 }
 
 // indexerClient returns the OpenSearch client the scale-down uses.
@@ -348,13 +376,75 @@ func (r *WazuhClusterV5Reconciler) scaleIndexerSafely(ctx context.Context, c *wa
 	if step.Remove {
 		desired.Spec.Replicas = new(cur - 1)
 		st.Message = "removing " + node
-		if r.Recorder != nil {
-			r.Recorder.Event(c, corev1.EventTypeNormal, "IndexerNodeRemoved", node+" is empty: removing it")
-		}
+		r.event(c, corev1.EventTypeNormal, "IndexerNodeRemoved", node+" is empty: removing it")
 	} else {
 		st.Message = step.Message
 	}
 	return nil
+}
+
+// drainWorkerBeforeRemoval removes workers one at a time, from the highest ordinal, once
+// the node leaving holds no queued event or its drain timeout passed. Its agents
+// reconnect to the other nodes through the agents Service. desired is changed in place
+// to the replicas to apply now.
+func (r *WazuhClusterV5Reconciler) drainWorkerBeforeRemoval(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5, desired *appsv1.StatefulSet) error {
+	st := &c.Status.Manager.Workers
+	st.Message = ""
+	current := &appsv1.StatefulSet{}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(desired), current); err != nil {
+		if apierrors.IsNotFound(err) {
+			st.RemovingNode, st.RemovingSince = "", nil
+		}
+		return client.IgnoreNotFound(err)
+	}
+	cur, want := *current.Spec.Replicas, *desired.Spec.Replicas
+	if want >= cur {
+		st.RemovingNode, st.RemovingSince = "", nil
+		return nil
+	}
+
+	node := fmt.Sprintf("%s-%d", desired.Name, cur-1)
+	desired.Spec.Replicas = new(cur)
+	now := r.now()
+	if st.RemovingNode != node || st.RemovingSince == nil {
+		st.RemovingNode, st.RemovingSince = node, &metav1.Time{Time: now}
+	}
+	timeout := 10 * time.Minute
+	if d := c.Spec.Manager.Workers.DrainTimeout; d != nil {
+		timeout = d.Duration
+	}
+
+	queued, err := r.workerQueues(ctx, c, node)
+	switch {
+	case errors.Is(err, adapters.ErrNodeNotInCluster), err == nil && queued == 0:
+	case now.Sub(st.RemovingSince.Time) >= timeout:
+		reason := fmt.Sprintf("%d queued event(s) left", queued)
+		if err != nil {
+			reason = err.Error()
+		}
+		r.event(c, corev1.EventTypeWarning, "WorkerDrainTimeout", node+" removed after the drain timeout: "+reason)
+	default:
+		// Wait: an unreachable API leaves the worker in place until the timeout.
+		st.Message = drainWaitMessage(node, queued, err)
+		return nil
+	}
+	desired.Spec.Replicas = new(cur - 1)
+	st.Message = "removing " + node
+	r.event(c, corev1.EventTypeNormal, "WorkerRemoved", node+" is drained: removing it")
+	return nil
+}
+
+func drainWaitMessage(node string, queued int64, err error) string {
+	if err != nil {
+		return "waiting for the Server API to drain " + node + ": " + err.Error()
+	}
+	return fmt.Sprintf("draining %d queued event(s) on %s", queued, node)
+}
+
+func (r *WazuhClusterV5Reconciler) event(c *wazuhv1alpha1.WazuhClusterV5, kind, reason, msg string) {
+	if r.Recorder != nil {
+		r.Recorder.Event(c, kind, reason, msg)
+	}
 }
 
 // reconcileManager applies the manager configuration, Services and nodes.
@@ -412,6 +502,11 @@ func (r *WazuhClusterV5Reconciler) reconcileManager(ctx context.Context, c *wazu
 		sts := wazuh5.BuildManagerStatefulSet(wazuh5.ManagerParams{
 			Cluster: c, NodeType: nodeType, CertHash: certHash, ConfigHash: configHash,
 		})
+		if nodeType == wazuh5.NodeTypeWorker {
+			if err := r.drainWorkerBeforeRemoval(ctx, c, sts); err != nil {
+				return err
+			}
+		}
 		if err := r.applyStatefulSet(ctx, c, sts); err != nil {
 			return err
 		}
@@ -528,16 +623,22 @@ func (r *WazuhClusterV5Reconciler) updateReadiness(ctx context.Context, c *wazuh
 	status := func(sts *appsv1.StatefulSet) wazuhv1alpha1.ComponentV5Status {
 		return wazuhv1alpha1.ComponentV5Status{Replicas: *sts.Spec.Replicas, ReadyReplicas: sts.Status.ReadyReplicas}
 	}
-	removing, indexerMsg := c.Status.Indexer.RemovingNode, c.Status.Indexer.Message
-	c.Status.Indexer = status(sets[n.Indexer()])
-	c.Status.Indexer.RemovingNode, c.Status.Indexer.Message = removing, indexerMsg
+	// keep carries the scale-down progress the reconcile recorded.
+	keep := func(prev wazuhv1alpha1.ComponentV5Status, sts *appsv1.StatefulSet) wazuhv1alpha1.ComponentV5Status {
+		s := status(sts)
+		s.RemovingNode, s.RemovingSince, s.Message = prev.RemovingNode, prev.RemovingSince, prev.Message
+		return s
+	}
+	c.Status.Indexer = keep(c.Status.Indexer, sets[n.Indexer()])
 	c.Status.Manager.Master = status(sets[n.ManagerMaster()])
-	c.Status.Manager.Workers = status(sets[n.ManagerWorker()])
+	c.Status.Manager.Workers = keep(c.Status.Manager.Workers, sets[n.ManagerWorker()])
+	removing := c.Status.Indexer.RemovingNode + c.Status.Manager.Workers.RemovingNode
 	c.Status.Dashboard = wazuhv1alpha1.ComponentV5Status{Replicas: *dep.Spec.Replicas, ReadyReplicas: dep.Status.ReadyReplicas}
 
 	ready := dep.Status.ObservedGeneration == dep.Generation &&
 		dep.Status.ReadyReplicas == *dep.Spec.Replicas && dep.Status.UpdatedReplicas == *dep.Spec.Replicas
-	ready = ready && removing == "" && *sets[n.Indexer()].Spec.Replicas == max(c.Spec.Indexer.Replicas, 1)
+	ready = ready && removing == "" && *sets[n.Indexer()].Spec.Replicas == max(c.Spec.Indexer.Replicas, 1) &&
+		*sets[n.ManagerWorker()].Spec.Replicas == c.Spec.Manager.Workers.Replicas
 	for _, sts := range sets {
 		ready = ready && sts.Status.ObservedGeneration == sts.Generation &&
 			sts.Status.ReadyReplicas == *sts.Spec.Replicas && sts.Status.UpdatedReplicas == *sts.Spec.Replicas
@@ -546,12 +647,14 @@ func (r *WazuhClusterV5Reconciler) updateReadiness(ctx context.Context, c *wazuh
 		c.Status.Version = c.Spec.Version
 		r.setStatus(ctx, c, PhaseV5Ready, metav1.ConditionTrue, ReasonV5Ready, "indexer, manager and dashboard are ready")
 	} else {
-		msg := ""
-		if indexerMsg != "" {
-			msg = indexerMsg + "; "
+		var msg strings.Builder
+		for _, m := range []string{c.Status.Indexer.Message, c.Status.Manager.Workers.Message} {
+			if m != "" {
+				msg.WriteString(m + "; ")
+			}
 		}
 		r.setStatus(ctx, c, PhaseV5Progressing, metav1.ConditionFalse, ReasonV5Progressing,
-			msg+fmt.Sprintf("indexer %d/%d, master %d/%d, workers %d/%d, dashboard %d/%d ready",
+			msg.String()+fmt.Sprintf("indexer %d/%d, master %d/%d, workers %d/%d, dashboard %d/%d ready",
 				c.Status.Indexer.ReadyReplicas, c.Status.Indexer.Replicas,
 				c.Status.Manager.Master.ReadyReplicas, c.Status.Manager.Master.Replicas,
 				c.Status.Manager.Workers.ReadyReplicas, c.Status.Manager.Workers.Replicas,

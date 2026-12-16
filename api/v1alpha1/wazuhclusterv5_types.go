@@ -255,6 +255,12 @@ type ManagerWorkersV5Spec struct {
 	// +kubebuilder:validation:Minimum=0
 	Replicas int32 `json:"replicas,omitempty"`
 
+	// DrainTimeout bounds how long a worker leaving with a scale-down may take to empty
+	// its event queues; it is removed anyway past it.
+	// +optional
+	// +kubebuilder:default="10m"
+	DrainTimeout *metav1.Duration `json:"drainTimeout,omitempty"`
+
 	ManagerNodeV5Spec `json:",inline"`
 }
 
@@ -264,6 +270,9 @@ type ComponentV5Status struct {
 	// RemovingNode is the node being emptied before a scale-down removes it.
 	// +optional
 	RemovingNode string `json:"removingNode,omitempty"`
+	// RemovingSince is when the removal of RemovingNode started.
+	// +optional
+	RemovingSince *metav1.Time `json:"removingSince,omitempty"`
 	// Message tells what the component waits for.
 	// +optional
 	Message string `json:"message,omitempty"`

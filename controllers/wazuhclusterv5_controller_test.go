@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -179,6 +180,57 @@ var _ = Describe("WazuhClusterV5 controller", func() {
 		get("sd", c)
 		Expect(c.Status.Indexer.RemovingNode).To(BeEmpty(), "exclusions are lifted once the node is gone")
 		Expect(os.cleared).To(BeNumerically(">=", 1))
+	})
+
+	It("drains manager workers one at a time before removing them", func() {
+		Expect(k8sClient.Create(ctx, &wazuhv1alpha1.WazuhClusterV5{
+			ObjectMeta: metav1.ObjectMeta{Name: "wd", Namespace: namespace},
+			Spec: wazuhv1alpha1.WazuhClusterV5Spec{Version: "5.0.0",
+				Manager: wazuhv1alpha1.ManagerV5Spec{Workers: wazuhv1alpha1.ManagerWorkersV5Spec{Replicas: 2}}},
+		})).To(Succeed())
+		reconcile("wd")
+		n := wazuh5.NamesFor("wd")
+		replicas := func() int32 {
+			sts := &appsv1.StatefulSet{}
+			get(n.ManagerWorker(), sts)
+			return *sts.Spec.Replicas
+		}
+		Expect(replicas()).To(Equal(int32(2)))
+
+		queued := map[string]int64{"wd-manager-worker-1": 7, "wd-manager-worker-0": 3}
+		now := time.Now()
+		r.Now = func() time.Time { return now }
+		r.WorkerQueues = func(_ context.Context, _ *wazuhv1alpha1.WazuhClusterV5, node string) (int64, error) {
+			return queued[node], nil
+		}
+		DeferCleanup(func() { r.Now, r.WorkerQueues = nil, nil })
+		c := &wazuhv1alpha1.WazuhClusterV5{}
+		get("wd", c)
+		c.Spec.Manager.Workers.Replicas = 0
+		Expect(k8sClient.Update(ctx, c)).To(Succeed())
+
+		reconcile("wd")
+		Expect(replicas()).To(Equal(int32(2)), "a worker with queued events stays")
+		get("wd", c)
+		Expect(c.Status.Manager.Workers.RemovingNode).To(Equal("wd-manager-worker-1"))
+		Expect(c.Status.Manager.Workers.Message).To(ContainSubstring("draining 7"))
+		Expect(c.Status.Phase).NotTo(Equal(PhaseV5Ready))
+
+		queued["wd-manager-worker-1"] = 0
+		reconcile("wd")
+		Expect(replicas()).To(Equal(int32(1)), "a drained worker is removed")
+
+		reconcile("wd")
+		Expect(replicas()).To(Equal(int32(1)), "the next worker drains first")
+		get("wd", c)
+		Expect(c.Status.Manager.Workers.RemovingNode).To(Equal("wd-manager-worker-0"))
+
+		now = now.Add(11 * time.Minute)
+		reconcile("wd")
+		Expect(replicas()).To(Equal(int32(0)), "removed past the drain timeout")
+		reconcile("wd")
+		get("wd", c)
+		Expect(c.Status.Manager.Workers.RemovingNode).To(BeEmpty())
 	})
 
 	It("refuses a name already used by a WazuhCluster", func() {

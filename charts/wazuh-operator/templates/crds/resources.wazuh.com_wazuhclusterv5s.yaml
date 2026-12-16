@@ -4468,6 +4468,12 @@ spec:
                                 x-kubernetes-list-type: atomic
                             type: object
                         type: object
+                      drainTimeout:
+                        default: 10m
+                        description: |-
+                          DrainTimeout bounds how long a worker leaving with a scale-down may take to empty
+                          its event queues; it is removed anyway past it.
+                        type: string
                       image:
                         description: Image overrides the manager image.
                         properties:
@@ -4701,6 +4707,11 @@ spec:
                     description: RemovingNode is the node being emptied before a scale-down
                       removes it.
                     type: string
+                  removingSince:
+                    description: RemovingSince is when the removal of RemovingNode
+                      started.
+                    format: date-time
+                    type: string
                   replicas:
                     format: int32
                     type: integer
@@ -4716,6 +4727,11 @@ spec:
                   removingNode:
                     description: RemovingNode is the node being emptied before a scale-down
                       removes it.
+                    type: string
+                  removingSince:
+                    description: RemovingSince is when the removal of RemovingNode
+                      started.
+                    format: date-time
                     type: string
                   replicas:
                     format: int32
@@ -4738,6 +4754,11 @@ spec:
                         description: RemovingNode is the node being emptied before
                           a scale-down removes it.
                         type: string
+                      removingSince:
+                        description: RemovingSince is when the removal of RemovingNode
+                          started.
+                        format: date-time
+                        type: string
                       replicas:
                         format: int32
                         type: integer
@@ -4753,6 +4774,11 @@ spec:
                       removingNode:
                         description: RemovingNode is the node being emptied before
                           a scale-down removes it.
+                        type: string
+                      removingSince:
+                        description: RemovingSince is when the removal of RemovingNode
+                          started.
+                        format: date-time
                         type: string
                       replicas:
                         format: int32
