@@ -24,6 +24,9 @@ import (
 	"strings"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
@@ -231,6 +234,27 @@ var _ = Describe("WazuhClusterV5 controller", func() {
 		reconcile("wd")
 		get("wd", c)
 		Expect(c.Status.Manager.Workers.RemovingNode).To(BeEmpty())
+	})
+
+	It("manages the agent purge CronJob", func() {
+		Expect(k8sClient.Create(ctx, &wazuhv1alpha1.WazuhClusterV5{
+			ObjectMeta: metav1.ObjectMeta{Name: "ap", Namespace: namespace},
+			Spec: wazuhv1alpha1.WazuhClusterV5Spec{Version: "5.0.0",
+				Manager: wazuhv1alpha1.ManagerV5Spec{AgentPurge: &wazuhv1.AgentPurgeSpec{Enabled: true, Schedule: "0 4 * * *"}}},
+		})).To(Succeed())
+		reconcile("ap")
+		cj := &batchv1.CronJob{}
+		get("ap-agent-purge", cj)
+		Expect(cj.Spec.Schedule).To(Equal("0 4 * * *"))
+		Expect(cj.OwnerReferences).To(HaveLen(1))
+
+		c := &wazuhv1alpha1.WazuhClusterV5{}
+		get("ap", c)
+		c.Spec.Manager.AgentPurge.Enabled = false
+		Expect(k8sClient.Update(ctx, c)).To(Succeed())
+		reconcile("ap")
+		err := k8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "ap-agent-purge"}, &batchv1.CronJob{})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the CronJob is deleted with the purge disabled")
 	})
 
 	It("refuses a name already used by a WazuhCluster", func() {

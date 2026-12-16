@@ -198,6 +198,11 @@ type ManagerV5Spec struct {
 	// +kubebuilder:validation:MaxItems=32
 	AgentAddresses []string `json:"agentAddresses,omitempty"`
 
+	// AgentPurge deletes agents that have not reached the manager for a while, on a
+	// schedule, through the Server API.
+	// +optional
+	AgentPurge *wazuhv1.AgentPurgeSpec `json:"agentPurge,omitempty"`
+
 	// AgentsService settings of the Service agents connect to (1517, plus 1514 with
 	// legacyAgents, and enrollment on 1515).
 	// +optional

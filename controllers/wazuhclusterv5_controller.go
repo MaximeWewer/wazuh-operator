@@ -25,6 +25,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -114,6 +115,7 @@ func (r *WazuhClusterV5Reconciler) indexerClient(ctx context.Context, c *wazuhv1
 // +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclusterv5s,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclusterv5s/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclusterv5s/finalizers,verbs=update
+// +kubebuilder:rbac:groups=batch,resources=cronjobs,verbs=get;list;watch;create;update;patch;delete
 
 // Reconcile brings the indexer and dashboard of a WazuhClusterV5 to the spec.
 func (r *WazuhClusterV5Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -511,7 +513,23 @@ func (r *WazuhClusterV5Reconciler) reconcileManager(ctx context.Context, c *wazu
 			return err
 		}
 	}
-	return nil
+	return r.reconcileAgentPurge(ctx, c)
+}
+
+// reconcileAgentPurge applies the stale-agent purge CronJob, or deletes it when the
+// purge is disabled.
+func (r *WazuhClusterV5Reconciler) reconcileAgentPurge(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5) error {
+	desired := wazuh5.BuildAgentPurgeCronJob(c)
+	if desired == nil {
+		cj := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: wazuh5.NamesFor(c.Name).AgentPurge(), Namespace: c.Namespace}}
+		return client.IgnoreNotFound(r.Delete(ctx, cj))
+	}
+	cj := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: desired.Name, Namespace: desired.Namespace}}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, cj, func() error {
+		cj.Labels, cj.Spec = desired.Labels, desired.Spec
+		return controllerutil.SetControllerReference(c, cj, r.Scheme)
+	})
+	return err
 }
 
 // applySecret creates or updates an owned Secret whose data is computed from its
@@ -692,6 +710,7 @@ func (r *WazuhClusterV5Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.Service{}).
 		Owns(&corev1.Secret{}).
 		Owns(&corev1.ConfigMap{}).
+		Owns(&batchv1.CronJob{}).
 		Named("wazuhclusterv5").
 		Complete(r)
 }

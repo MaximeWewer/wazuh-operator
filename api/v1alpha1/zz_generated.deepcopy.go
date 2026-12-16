@@ -238,6 +238,11 @@ func (in *ManagerV5Spec) DeepCopyInto(out *ManagerV5Spec) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.AgentPurge != nil {
+		in, out := &in.AgentPurge, &out.AgentPurge
+		*out = new(apiv1.AgentPurgeSpec)
+		(*in).DeepCopyInto(*out)
+	}
 	if in.AgentsService != nil {
 		in, out := &in.AgentsService, &out.AgentsService
 		*out = new(apiv1.ServiceSpec)
