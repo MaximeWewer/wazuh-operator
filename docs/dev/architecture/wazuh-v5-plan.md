@@ -153,9 +153,9 @@ once V1, V2 and V8 are validated on 5.0 images.
 
 ### 6. Migration from 4.14
 
-- [ ] Assisted migration of agents, groups and optionally API users, based on `wazuh-migrate-identity.py`
-- [ ] Guide for what is not migrated: configuration, rules, decoders, lists, indexer users, dashboards
-- [ ] Guide to copy 4.14 alerts (reindex from remote)
+- [x] Assisted migration of agents, groups and optionally API users, based on `wazuh-migrate-identity.py` (`WazuhMigration`)
+- [x] Guide for what is not migrated: configuration, rules, decoders, lists, indexer users, dashboards
+- [x] Guide to copy 4.14 alerts (reindex from remote)
 
 ## Testing
 

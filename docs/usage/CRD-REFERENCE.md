@@ -1133,6 +1133,77 @@ manager. Wazuh 5 replaces them with indexer Notifications channels and Alerting 
 
 ---
 
+## WazuhMigration
+
+Moves the agents of a Wazuh 4.14 `WazuhCluster` to a `WazuhClusterV5`, with the official
+`wazuh-migrate-identity.py`: agent ids, names and keys, groups with their `agent.conf` and files,
+and optionally the API users, roles and policies, and the enrollment password. The agents then
+connect to Wazuh 5 on port 1514 with their 4.14 key, without enrolling again. Short name `wmig`.
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `source.name` | | The 4.14 `WazuhCluster`, in the namespace of the `WazuhMigration` |
+| `target.name`, `target.namespace` | namespace of the migration | The `WazuhClusterV5`; it must be `Ready` |
+| `withRBAC` | `false` | Carry the API users, roles and policies (password hashes) |
+| `withPassword` | `false` | Carry the enrollment password |
+| `dryRun` | `false` | Report what the import would do, change nothing, start the source again |
+| `script.url` | script of the target version on GitHub | Where the export pod downloads the script from |
+| `script.configMapRef` | | ConfigMap key holding the script, for clusters without access to GitHub |
+
+The spec cannot change. The status gives `phase`, `message` and the end of the tool output.
+
+**Steps.**
+
+1. `StoppingSource`: the source gets the `resources.wazuh.com/managers-stopped-by` annotation, and
+   its managers scale to zero. The volumes stay.
+2. `Exporting`: a pod running the 4.14 manager image reads the master volume read-only and writes
+   the bundle. The bundle holds agent keys and password hashes. It only exists in that pod, in the
+   operator's memory, and in `/tmp` of the Wazuh 5 master during the import.
+3. `Importing`: the bundle is imported in the Wazuh 5 master through its local API.
+4. `Restarting`: the Wazuh 5 master restarts with a 120 s grace period, so that it saves the group
+   memberships. With `withRBAC`, the `wazuh` and `wazuh-internal-client` passwords are then set
+   back to the cluster's: the import carries the 4.14 ones.
+5. `Checking`: the tool compares the target with the bundle; `Completed` when they match.
+
+An import cut short leaves the migration `Failed`: it is not run twice on its own. The 4.14
+managers stay stopped until the `WazuhMigration` is deleted: delete it to go back to 4.14, or delete
+the source `WazuhCluster` once the agents run on Wazuh 5.
+
+```yaml
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhMigration
+metadata:
+  name: to-wazuh5
+  namespace: wazuh        # namespace of the 4.14 cluster
+spec:
+  source:
+    name: wazuh
+  target:
+    name: wazuh5
+    namespace: wazuh5
+  withRBAC: true
+  dryRun: true            # first run; then create one without it
+```
+
+**Order.** Deploy the `WazuhClusterV5`, run a dry run and read its output, run the migration, then
+point the agents to the Wazuh 5 agent Service (`<cluster>-manager-agents`, port 1514), for
+instance by changing the DNS record they use. Agents can then be upgraded to 5.0 and enrolled with
+a `WazuhEnrollmentToken`. Keep agents from enrolling on Wazuh 5 before the import: they would take
+ids the import needs.
+
+**Not migrated.** Manager configuration (`ossec.conf`), rules, decoders and CDB lists (rewrite them
+as `WazuhRuleV5`, `WazuhDecoderV5`, `WazuhKVDB`), integrations and active responses, indexer users
+and roles, dashboard objects, agent inventory and scan results (agents send them again), and the
+4.x agent labels, which 5.0 ignores. The rootcheck files of the 4.x `default` group are not in the
+5.0 one: the tool output lists them.
+
+**Alerts.** The Wazuh 5 indexer does not read 4.14 indices. Copy them with a reindex from remote
+from the 4.14 indexer, as in the [migration guide](https://documentation.wazuh.com/current/migration-guide/docker-kubernetes-deployments.html):
+allow the 4.14 indexer in `reindex.remote.allowlist`, trust its CA, then reindex
+`wazuh-alerts-4.x-*` into `restored-` indices.
+
+---
+
 ## OpenSearch Security CRDs
 
 ### OpenSearchUser
