@@ -114,10 +114,10 @@ once V1, V2 and V8 are validated on 5.0 images.
 
 - [x] `api/v1alpha1` types, `wc5` short name, `wazuh5` category, 5.x only
 - [x] 5.x version matrix (5.0.0, OpenSearch 3.6.0, exporter 3.6.0.0), kept apart from the 4.x table
-- [x] Indexer: paths, credentials at startup, certificates, exporter (`setup.yml` not exposed yet)
+- [x] Indexer: paths, credentials at startup, certificates, exporter, `setup.yml` through `spec.indexer.setup`
 - [x] Dashboard: 5.0 settings, `wazuh-internal-client` API user, CA and hostname verification
-- [x] Optional `kind` in `clusterRefs`, dispatched by `clustertarget.Resolve`: `OpenSearch*` CRDs working on both versions,
-  except `OpenSearchAuthConfig` (securityadmin path, later)
+- [x] Optional `kind` in `clusterRefs`, dispatched by `clustertarget.Resolve`: `OpenSearch*` CRDs working on both versions;
+  `OpenSearchAuthConfig` pushes `config.yml` with the 5.0 `securityadmin.sh` and admin pair
 - [x] Own indexer and dashboard builders (root start, paths, credentials file, per V1 and V2); shared
   certificate generation with the `remoted` and `apid` profiles (V8), Services and monitoring
 - [x] Name collision check (on the `WazuhClusterV5` side)

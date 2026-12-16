@@ -31,9 +31,8 @@ references are supported.
 
 The OpenSearch CRDs and the Server API CRDs (WazuhUser, WazuhRole, WazuhAgentGroup,
 WazuhAgentGroupAssignment) accept an optional `kind` in each `clusterRefs` entry:
-`WazuhCluster` (the default) or `WazuhClusterV5`. `OpenSearchAuthConfig` does not
-support `WazuhClusterV5` yet, nor does `spec.files` of a WazuhAgentGroup. The other CRDs
-reference Wazuh 4 clusters only.
+`WazuhCluster` (the default) or `WazuhClusterV5`. `spec.files` of a WazuhAgentGroup does
+not support `WazuhClusterV5` yet. The other CRDs reference Wazuh 4 clusters only.
 
 ```yaml
 clusterRefs:
@@ -862,6 +861,16 @@ queues, read from `/cluster/{node}/daemons/stats`), or once `drainTimeout` has p
 Service and resend what they buffered. `status.manager.workers.removingNode` and `message`
 show the progress.
 
+**Index templates and ISM policies.** `indexer.setup` writes the `setup.yml` of the indexer
+Setup module. `settings` takes its flat keys, such as
+`templates.streams.events.settings.index.number_of_shards`; the supported settings are
+`index.number_of_shards`, `number_of_replicas`, `auto_expand_replicas`, `refresh_interval`,
+`codec` and `translog.durability`. `policies` replaces default ISM policies: the key is the
+policy id, the value the policy JSON, and the operator sets `policies.<id>.custom: true`. Raise
+`last_updated_time` with each policy change. A change restarts the indexer nodes one at a time;
+new values apply to indices created afterwards, and to a data stream at its next rollover. A
+wrong key stops the setup: the indexer log names it.
+
 **Status.** `phase` is `Progressing`, `Ready` or `Failed`; the `Ready` condition explains
 why (`NameConflict`, `CredentialsInvalid`, `UnsupportedVersion`).
 
@@ -875,6 +884,10 @@ spec:
   version: 5.0.0
   indexer:
     replicas: 3
+    setup:
+      settings:
+        templates.streams.events.settings.index.number_of_shards: 3
+        templates.streams.events.settings.index.auto_expand_replicas: "0-2"
   manager:
     workers:
       replicas: 2
