@@ -127,10 +127,10 @@ once V1, V2 and V8 are validated on 5.0 images.
 
 ### 4. Server API and operations
 
-- [ ] `WazuhUser`, `WazuhRole`, `WazuhAgentGroup`, `WazuhAgentGroupAssignment` on 5.x
-- [ ] Enrollment tokens for 5.x agents (`agents/enrollment-tokens`)
-- [ ] Indexer scale-down without quorum loss (voting exclusions) and a readiness probe on cluster health:
-  3 to 1 in one step leaves the node without an elected cluster manager while it still reports ready
+- [x] `WazuhUser`, `WazuhRole`, `WazuhAgentGroup`, `WazuhAgentGroupAssignment` on 5.x (Server API verified against the CA; group files stay 4.x only)
+- [x] Enrollment tokens for 5.x agents: `WazuhEnrollmentToken`, plus `manager.agentAddresses` for the certificate
+- [x] Indexer scale-down one node at a time (allocation filter, voting exclusion, no last copy on the
+  node) and a readiness probe on cluster health
 - [ ] Drain, autoscaling, log rotation, agent purge, metrics
 - [ ] `WazuhBackupV5`, `WazuhRestoreV5`
 

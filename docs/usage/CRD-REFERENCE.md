@@ -29,9 +29,11 @@ references are supported.
 | `clusterRefs: [{name, namespace}]` (MinItems=1) | WazuhAgentGroup, WazuhRule, WazuhDecoder, WazuhFilebeat, WazuhIntegration, WazuhCDBList, WazuhActiveResponse, WazuhRole, WazuhUser, OpenSearchUser, OpenSearchRole, OpenSearchRoleMapping, OpenSearchTenant, OpenSearchActionGroup, OpenSearchAuthConfig, OpenSearchISMPolicy, OpenSearchIndexTemplate, OpenSearchComponentTemplate, OpenSearchIndex, OpenSearchSnapshotPolicy, OpenSearchSnapshotRepository, OpenSearchSnapshot, OpenSearchRestore, OpenSearchDashboardObject |
 | `clusterRef: {name, namespace}` | WazuhBackup, WazuhRestore, WazuhCertificate |
 
-The OpenSearch CRDs accept an optional `kind` in each `clusterRefs` entry:
+The OpenSearch CRDs and the Server API CRDs (WazuhUser, WazuhRole, WazuhAgentGroup,
+WazuhAgentGroupAssignment) accept an optional `kind` in each `clusterRefs` entry:
 `WazuhCluster` (the default) or `WazuhClusterV5`. `OpenSearchAuthConfig` does not
-support `WazuhClusterV5` yet. The other CRDs reference Wazuh 4 clusters only.
+support `WazuhClusterV5` yet, nor does `spec.files` of a WazuhAgentGroup. The other CRDs
+reference Wazuh 4 clusters only.
 
 ```yaml
 clusterRefs:
@@ -54,6 +56,7 @@ additional cluster when targeting more than one.
 
 - [WazuhCluster](#wazuhcluster)
 - [WazuhClusterV5](#wazuhclusterv5)
+- [WazuhEnrollmentToken](#wazuhenrollmenttoken)
 - [OpenSearch Security CRDs](#opensearch-security-crds)
   - [OpenSearchUser](#opensearchuser)
   - [OpenSearchRole](#opensearchrole)
@@ -775,6 +778,7 @@ Deploys a Wazuh 5.x cluster: indexer, manager (master and workers) and dashboard
 | `manager.vulnerabilityDetection` | bool | true | Vulnerability detection module |
 | `manager.agentsDisconnectionTime` | string | `15m` | Disconnect agents without keepalive after this time |
 | `manager.logFormat` | string | `plain` | `plain`, `json` or `plain,json` |
+| `manager.agentAddresses` | list | | Extra names or IPs agents reach the manager on (load balancer, DNS); added to the agent listener certificate |
 | `manager.agentsService`, `manager.apiService` | ServiceSpec | | Type, annotations, load balancer IP |
 | `dashboard.enabled` | bool | true | Deploy the dashboard |
 | `dashboard.replicas` | int | 1 | Dashboard pods |
@@ -804,10 +808,8 @@ pod start, so edits inside the pod are lost. Services:
 | `<name>-manager-api` | 55000 (Server API) | master |
 | `<name>-manager-cluster` | 1516, headless | all manager nodes |
 
-5.x agents enroll with a token created through the Server API
-(`POST /agents/enrollment-tokens` with the `address` agents reach, such as
-`<name>-manager-agents.<namespace>.svc` or a load balancer name), passed to the agent as
-`WAZUH_ENROLLMENT_TOKEN`. 4.x agents enroll on 1515 with the password in the
+5.x agents enroll with a token: create a [WazuhEnrollmentToken](#wazuhenrollmenttoken) and
+pass its Secret to the agent as `WAZUH_ENROLLMENT_TOKEN`. 4.x agents enroll on 1515 with the password in the
 `<name>-manager-enrollment` Secret (key `password`); a new value restarts the manager. A 4.x
 agent stays connected to a 5.0 manager, but its events and inventory do not reach the indexer:
 upgrade the agents.
@@ -821,9 +823,14 @@ the credentials, then runs the service as its own user. Do not set `runAsNonRoot
 through a policy. The indexer also runs a privileged init container that sets
 `vm.max_map_count`.
 
-**Scaling down the indexer.** Not handled yet: lower `indexer.replicas` one node at a time,
-and never below a majority of the cluster manager nodes in one step. Going from 3 to 1 at
-once leaves the remaining node without an elected cluster manager.
+**Scaling down the indexer.** The operator removes one node at a time, from the highest
+ordinal. It excludes the node from shard allocation (`cluster.routing.allocation.exclude._name`,
+a persistent setting it owns during the scale-down) and from the voting configuration, waits
+until the node holds no primary and no shard without a started copy elsewhere, then removes
+it, and lifts both exclusions once its pod is gone. `status.indexer.removingNode` and
+`status.indexer.message` show the progress. Indices whose replicas cannot fit on the remaining
+nodes stay yellow; lower their `number_of_replicas` first. An indexer pod is ready only when
+its node sees an elected cluster manager.
 
 **Status.** `phase` is `Progressing`, `Ready` or `Failed`; the `Ready` condition explains
 why (`NameConflict`, `CredentialsInvalid`, `UnsupportedVersion`).
@@ -843,6 +850,49 @@ spec:
       replicas: 2
   monitoring:
     indexerExporter: true
+```
+
+---
+
+## WazuhEnrollmentToken
+
+Keeps a Wazuh 5 agent enrollment token in a Secret. **Alpha.**
+
+**API Group:** `resources.wazuh.com/v1alpha1`
+**Kind:** `WazuhEnrollmentToken`
+**Short Name:** `wet` · **Category:** `wazuh5`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `clusterRef.name` | string | required | WazuhClusterV5 that mints the token |
+| `clusterRef.namespace` | string | this namespace | Namespace of the cluster |
+| `address` | string | `<cluster>-manager-agents.<namespace>.svc` | Address agents connect to; must be in the agent listener certificate (see `manager.agentAddresses`) |
+| `ttl` | string | `30d` | Lifetime: a number followed by `d`, `h`, `m` or `s` |
+| `maxUses` | int | 0 | Enrollments allowed; 0 is unlimited |
+| `description` | string | | Shown when listing tokens on the manager |
+| `secretName` | string | this resource's name | Secret that receives the token, key `token` |
+
+The operator mints a new token when a fifth of the lifetime is left, when the spec changes, or
+when the token was revoked or used up on the manager; it then revokes the previous one. The
+token is revoked when the resource is deleted. Agents already enrolled keep working: the token
+only matters for new enrollments.
+
+```yaml
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhEnrollmentToken
+metadata:
+  name: agents
+  namespace: wazuh
+spec:
+  clusterRef:
+    name: lab
+  ttl: 7d
+---
+# In the agent pod
+env:
+  - name: WAZUH_ENROLLMENT_TOKEN
+    valueFrom:
+      secretKeyRef: {name: agents, key: token}
 ```
 
 ---
