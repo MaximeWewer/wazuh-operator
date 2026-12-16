@@ -173,6 +173,7 @@ func (r *WazuhClusterV5Reconciler) reconcileObjects(ctx context.Context, c *wazu
 	// Credentials files, one per component, with only its own passwords.
 	for name, keys := range map[string][]string{
 		n.IndexerCredentials():   wazuh5.IndexerPasswordKeys,
+		n.ManagerCredentials():   wazuh5.ManagerPasswordKeys,
 		n.DashboardCredentials(): wazuh5.DashboardPasswordKeys,
 	} {
 		file, err := wazuh5.CredentialsFile(passwords, keys)
@@ -201,10 +202,17 @@ func (r *WazuhClusterV5Reconciler) reconcileObjects(ctx context.Context, c *wazu
 	if err := r.applySecret(ctx, c, n.CA(), "ca", func(map[string][]byte) (map[string][]byte, error) { return caData, nil }); err != nil {
 		return err
 	}
-	var indexerCerts, dashboardCerts map[string][]byte
+	var indexerCerts, managerCerts, dashboardCerts map[string][]byte
 	if err := r.applySecret(ctx, c, n.IndexerCerts(), wazuh5.ComponentIndexer, func(cur map[string][]byte) (map[string][]byte, error) {
 		d, _, err := wazuh5.IndexerCertData(ca, n, c.Namespace, cur)
 		indexerCerts = d
+		return d, err
+	}); err != nil {
+		return err
+	}
+	if err := r.applySecret(ctx, c, n.ManagerCerts(), wazuh5.ComponentManager, func(cur map[string][]byte) (map[string][]byte, error) {
+		d, _, err := wazuh5.ManagerCertData(ca, n, c.Namespace, cur)
+		managerCerts = d
 		return d, err
 	}); err != nil {
 		return err
@@ -239,11 +247,78 @@ func (r *WazuhClusterV5Reconciler) reconcileObjects(ctx context.Context, c *wazu
 		return err
 	}
 
+	// Manager.
+	if err := r.reconcileManager(ctx, c, patch.ComputeSecretHash(managerCerts)); err != nil {
+		return err
+	}
+
 	// Dashboard.
 	if err := r.applyService(ctx, c, wazuh5.BuildDashboardService(c)); err != nil {
 		return err
 	}
 	return r.applyDeployment(ctx, c, wazuh5.BuildDashboardDeployment(c, patch.ComputeSecretHash(dashboardCerts)))
+}
+
+// reconcileManager applies the manager configuration, Services and nodes.
+func (r *WazuhClusterV5Reconciler) reconcileManager(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5, certHash string) error {
+	n := wazuh5.NamesFor(c.Name)
+
+	// The nodes of a cluster share one key. It is generated once and kept.
+	if err := r.applySecret(ctx, c, n.ManagerClusterKey(), wazuh5.ComponentManager, func(cur map[string][]byte) (map[string][]byte, error) {
+		if k := cur[wazuh5.KeyClusterKey]; len(k) == 32 {
+			return cur, nil
+		}
+		k, err := wazuh5.GenerateClusterKey()
+		return map[string][]byte{wazuh5.KeyClusterKey: []byte(k)}, err
+	}); err != nil {
+		return err
+	}
+
+	// The enrollment password agents are given. Generated once; a password set by
+	// the user in the Secret is kept.
+	var enrollment []byte
+	if err := r.applySecret(ctx, c, n.ManagerEnrollmentPassword(), wazuh5.ComponentManager, func(cur map[string][]byte) (map[string][]byte, error) {
+		if p := cur[wazuh5.KeyEnrollmentPassword]; len(p) > 0 {
+			enrollment = p
+			return cur, nil
+		}
+		p, err := wazuh5.GeneratePassword()
+		enrollment = []byte(p)
+		return map[string][]byte{wazuh5.KeyEnrollmentPassword: enrollment}, err
+	}); err != nil {
+		return err
+	}
+
+	cm := wazuh5.BuildManagerConfigMap(c)
+	current := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: cm.Name, Namespace: cm.Namespace}}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, current, func() error {
+		current.Labels, current.Data = cm.Labels, cm.Data
+		return controllerutil.SetControllerReference(c, current, r.Scheme)
+	}); err != nil {
+		return fmt.Errorf("configmap %s: %w", cm.Name, err)
+	}
+	// authd reads its password at start: a new one restarts the nodes, as a new configuration does.
+	configHash := patch.ComputeSecretHash(map[string][]byte{
+		"config": []byte(patch.ComputeConfigHash(cm.Data)), "enrollment": enrollment,
+	})
+
+	for _, svc := range []*corev1.Service{
+		wazuh5.BuildManagerClusterService(c), wazuh5.BuildManagerAgentsService(c),
+		wazuh5.BuildManagerEnrollmentService(c), wazuh5.BuildManagerAPIService(c),
+	} {
+		if err := r.applyService(ctx, c, svc); err != nil {
+			return err
+		}
+	}
+	for _, nodeType := range []string{wazuh5.NodeTypeMaster, wazuh5.NodeTypeWorker} {
+		sts := wazuh5.BuildManagerStatefulSet(wazuh5.ManagerParams{
+			Cluster: c, NodeType: nodeType, CertHash: certHash, ConfigHash: configHash,
+		})
+		if err := r.applyStatefulSet(ctx, c, sts); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // applySecret creates or updates an owned Secret whose data is computed from its
@@ -340,28 +415,42 @@ func (r *WazuhClusterV5Reconciler) applyDeployment(ctx context.Context, c *wazuh
 // updateReadiness records the replicas and the Ready condition.
 func (r *WazuhClusterV5Reconciler) updateReadiness(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5) (bool, error) {
 	n := wazuh5.NamesFor(c.Name)
-	sts := &appsv1.StatefulSet{}
-	if err := r.Get(ctx, client.ObjectKey{Namespace: c.Namespace, Name: n.Indexer()}, sts); err != nil {
-		return false, client.IgnoreNotFound(err)
+	sets := map[string]*appsv1.StatefulSet{}
+	for _, name := range []string{n.Indexer(), n.ManagerMaster(), n.ManagerWorker()} {
+		sts := &appsv1.StatefulSet{}
+		if err := r.Get(ctx, client.ObjectKey{Namespace: c.Namespace, Name: name}, sts); err != nil {
+			return false, client.IgnoreNotFound(err)
+		}
+		sets[name] = sts
 	}
 	dep := &appsv1.Deployment{}
 	if err := r.Get(ctx, client.ObjectKey{Namespace: c.Namespace, Name: n.Dashboard()}, dep); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	c.Status.Indexer = wazuhv1alpha1.ComponentV5Status{Replicas: *sts.Spec.Replicas, ReadyReplicas: sts.Status.ReadyReplicas}
+	status := func(sts *appsv1.StatefulSet) wazuhv1alpha1.ComponentV5Status {
+		return wazuhv1alpha1.ComponentV5Status{Replicas: *sts.Spec.Replicas, ReadyReplicas: sts.Status.ReadyReplicas}
+	}
+	c.Status.Indexer = status(sets[n.Indexer()])
+	c.Status.Manager.Master = status(sets[n.ManagerMaster()])
+	c.Status.Manager.Workers = status(sets[n.ManagerWorker()])
 	c.Status.Dashboard = wazuhv1alpha1.ComponentV5Status{Replicas: *dep.Spec.Replicas, ReadyReplicas: dep.Status.ReadyReplicas}
 
-	ready := sts.Status.ObservedGeneration == sts.Generation &&
-		sts.Status.ReadyReplicas == *sts.Spec.Replicas && sts.Status.UpdatedReplicas == *sts.Spec.Replicas &&
-		dep.Status.ObservedGeneration == dep.Generation &&
+	ready := dep.Status.ObservedGeneration == dep.Generation &&
 		dep.Status.ReadyReplicas == *dep.Spec.Replicas && dep.Status.UpdatedReplicas == *dep.Spec.Replicas
+	for _, sts := range sets {
+		ready = ready && sts.Status.ObservedGeneration == sts.Generation &&
+			sts.Status.ReadyReplicas == *sts.Spec.Replicas && sts.Status.UpdatedReplicas == *sts.Spec.Replicas
+	}
 	if ready {
 		c.Status.Version = c.Spec.Version
-		r.setStatus(ctx, c, PhaseV5Ready, metav1.ConditionTrue, ReasonV5Ready, "indexer and dashboard are ready")
+		r.setStatus(ctx, c, PhaseV5Ready, metav1.ConditionTrue, ReasonV5Ready, "indexer, manager and dashboard are ready")
 	} else {
 		r.setStatus(ctx, c, PhaseV5Progressing, metav1.ConditionFalse, ReasonV5Progressing,
-			fmt.Sprintf("indexer %d/%d ready, dashboard %d/%d ready",
-				sts.Status.ReadyReplicas, *sts.Spec.Replicas, dep.Status.ReadyReplicas, *dep.Spec.Replicas))
+			fmt.Sprintf("indexer %d/%d, master %d/%d, workers %d/%d, dashboard %d/%d ready",
+				c.Status.Indexer.ReadyReplicas, c.Status.Indexer.Replicas,
+				c.Status.Manager.Master.ReadyReplicas, c.Status.Manager.Master.Replicas,
+				c.Status.Manager.Workers.ReadyReplicas, c.Status.Manager.Workers.Replicas,
+				c.Status.Dashboard.ReadyReplicas, c.Status.Dashboard.Replicas))
 	}
 	return ready, nil
 }
@@ -394,6 +483,7 @@ func (r *WazuhClusterV5Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Owns(&corev1.Secret{}).
+		Owns(&corev1.ConfigMap{}).
 		Named("wazuhclusterv5").
 		Complete(r)
 }

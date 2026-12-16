@@ -63,7 +63,7 @@ var _ = Describe("WazuhClusterV5 controller", func() {
 		r = &WazuhClusterV5Reconciler{Client: k8sClient, Scheme: scheme.Scheme}
 	})
 
-	It("creates the indexer and dashboard objects, and a second pass changes nothing", func() {
+	It("creates the indexer, manager and dashboard objects, and a second pass changes nothing", func() {
 		Expect(k8sClient.Create(ctx, &wazuhv1alpha1.WazuhClusterV5{
 			ObjectMeta: metav1.ObjectMeta{Name: "w", Namespace: namespace},
 			Spec:       wazuhv1alpha1.WazuhClusterV5Spec{Version: "5.0.0"},
@@ -85,11 +85,34 @@ var _ = Describe("WazuhClusterV5 controller", func() {
 		get(n.Indexer(), sts)
 		dep := &appsv1.Deployment{}
 		get(n.Dashboard(), dep)
-		for _, name := range []string{n.Indexer(), n.IndexerHeadless(), n.Dashboard()} {
+		for _, name := range []string{n.Indexer(), n.IndexerHeadless(), n.Dashboard(),
+			n.ManagerAPI(), n.ManagerAgents(), n.ManagerEnrollment(), n.ManagerCluster()} {
 			get(name, &corev1.Service{})
 		}
 		certs := &corev1.Secret{}
 		get(n.IndexerCerts(), certs)
+
+		master, workers := &appsv1.StatefulSet{}, &appsv1.StatefulSet{}
+		get(n.ManagerMaster(), master)
+		get(n.ManagerWorker(), workers)
+		Expect(*master.Spec.Replicas).To(Equal(int32(1)))
+		Expect(*workers.Spec.Replicas).To(Equal(int32(0)), "no worker by default")
+		key := &corev1.Secret{}
+		get(n.ManagerClusterKey(), key)
+		Expect(key.Data[wazuh5.KeyClusterKey]).To(HaveLen(32))
+		enrollment := &corev1.Secret{}
+		get(n.ManagerEnrollmentPassword(), enrollment)
+		Expect(enrollment.Data[wazuh5.KeyEnrollmentPassword]).NotTo(BeEmpty())
+		managerCreds := &corev1.Secret{}
+		get(n.ManagerCredentials(), managerCreds)
+		Expect(string(managerCreds.Data[wazuh5.CredentialsFileKey])).To(ContainSubstring(wazuh5.KeyIndexerManager))
+		Expect(string(managerCreds.Data[wazuh5.CredentialsFileKey])).NotTo(ContainSubstring(wazuh5.KeyIndexerAdmin))
+		managerCerts := &corev1.Secret{}
+		get(n.ManagerCerts(), managerCerts)
+		Expect(managerCerts.Data).To(HaveKey(wazuh5.KeyAPICert))
+		conf := &corev1.ConfigMap{}
+		get(n.ManagerConfig(), conf)
+		Expect(conf.Data["wazuh-manager.conf"]).To(ContainSubstring("https://w-indexer." + namespace + ".svc:9200"))
 		Expect(readyCondition("w").Reason).To(Equal(ReasonV5Progressing))
 
 		reconcile("w")
@@ -102,6 +125,14 @@ var _ = Describe("WazuhClusterV5 controller", func() {
 		depAgain := &appsv1.Deployment{}
 		get(n.Dashboard(), depAgain)
 		Expect(depAgain.Generation).To(Equal(dep.Generation))
+		masterAgain, keyAgain := &appsv1.StatefulSet{}, &corev1.Secret{}
+		get(n.ManagerMaster(), masterAgain)
+		Expect(masterAgain.Generation).To(Equal(master.Generation))
+		get(n.ManagerClusterKey(), keyAgain)
+		Expect(keyAgain.Data).To(Equal(key.Data), "the cluster key is generated once")
+		enrollmentAgain := &corev1.Secret{}
+		get(n.ManagerEnrollmentPassword(), enrollmentAgain)
+		Expect(enrollmentAgain.Data).To(Equal(enrollment.Data), "the enrollment password is generated once")
 	})
 
 	It("refuses a name already used by a WazuhCluster", func() {

@@ -56,6 +56,13 @@ var _ = Describe("WazuhClusterV5 schema", func() {
 		Expect(got.Spec.Indexer.StorageSize).To(Equal("10Gi"))
 		Expect(got.Spec.Dashboard.DashboardEnabled()).To(BeTrue())
 		Expect(got.Spec.Dashboard.Replicas).To(BeEquivalentTo(1))
+		Expect(got.Spec.Manager.Master.StorageSize).To(Equal("5Gi"))
+		Expect(got.Spec.Manager.Workers.StorageSize).To(Equal("5Gi"))
+		Expect(got.Spec.Manager.Workers.Replicas).To(BeEquivalentTo(0))
+		Expect(got.Spec.Manager.LegacyAgentsEnabled()).To(BeTrue())
+		Expect(*got.Spec.Manager.LegacyAgents).To(BeTrue())
+		Expect(got.Spec.Manager.AgentsDisconnectionTime).To(Equal("15m"))
+		Expect(got.Spec.Manager.LogFormat).To(Equal("plain"))
 	})
 
 	It("rejects a Wazuh 4.x version and points to WazuhCluster", func() {
