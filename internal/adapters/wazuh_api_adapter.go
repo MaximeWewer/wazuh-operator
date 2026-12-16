@@ -21,6 +21,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -79,7 +80,7 @@ func responseCacheTTL(path string) time.Duration {
 		path = path[:i]
 	}
 	switch path {
-	case "/manager/info":
+	case "/manager/info", "/":
 		return constants.WazuhAPICacheManagerInfo
 	case "/agents":
 		return constants.WazuhAPICacheAgents
@@ -186,7 +187,8 @@ var (
 func SharedWazuhAPIAdapter(config WazuhAPIConfig) *WazuhAPIAdapter {
 	identity := config.BaseURL + "|" + config.Username
 	sum := sha256.Sum256([]byte(config.Password))
-	key := fmt.Sprintf("%s|%s|%t|%s", identity, hex.EncodeToString(sum[:]), config.Insecure, config.Timeout)
+	caSum := sha256.Sum256(config.CACert)
+	key := fmt.Sprintf("%s|%s|%t|%s|%s", identity, hex.EncodeToString(sum[:]), config.Insecure, config.Timeout, hex.EncodeToString(caSum[:]))
 
 	sharedWazuhAPIAdaptersMu.Lock()
 	defer sharedWazuhAPIAdaptersMu.Unlock()
@@ -268,14 +270,21 @@ type WazuhAPIConfig struct {
 	Username string
 	Password string
 	Insecure bool
-	Timeout  time.Duration
+	// CACert, when set, verifies the API certificate against this CA (PEM) instead of
+	// the system roots. Ignored with Insecure.
+	CACert  []byte
+	Timeout time.Duration
 }
 
 // NewWazuhAPIAdapter creates a new Wazuh API adapter
 func NewWazuhAPIAdapter(config WazuhAPIConfig) *WazuhAPIAdapter {
-	transport := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: config.Insecure},
+	tlsConfig := &tls.Config{InsecureSkipVerify: config.Insecure} //nolint:gosec // Wazuh 4 clusters use self-signed API certificates
+	if !config.Insecure && len(config.CACert) > 0 {
+		pool := x509.NewCertPool()
+		pool.AppendCertsFromPEM(config.CACert)
+		tlsConfig.RootCAs = pool
 	}
+	transport := &http.Transport{TLSClientConfig: tlsConfig}
 
 	// Wrap transport with OpenTelemetry instrumentation
 	instrumentedTransport := telemetry.WrapTransport(transport, "wazuh-api")
@@ -559,9 +568,14 @@ func (a *WazuhAPIAdapter) GetManagerInfo(ctx context.Context) (*ManagerInfo, err
 
 // IsHealthy checks if the Wazuh API is healthy
 func (a *WazuhAPIAdapter) IsHealthy(ctx context.Context) bool {
-	_, err := a.GetManagerInfo(ctx)
-	// A rate-limited API is up: over its quota, not down.
-	return err == nil || errors.Is(err, ErrAPIRateLimited)
+	// GET / answers on Wazuh 4 and 5; /manager/info is gone in 5.0.
+	resp, err := a.doRequest(ctx, "GET", "/", nil)
+	if err != nil {
+		// A rate-limited API is up: over its quota, not down.
+		return errors.Is(err, ErrAPIRateLimited)
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }
 
 // QueueStatus represents the status of a Wazuh queue
