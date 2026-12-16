@@ -26,6 +26,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	wazuhv1alpha1 "github.com/MaximeWewer/wazuh-operator/api/v1alpha1"
 )
 
@@ -63,6 +64,16 @@ var _ = Describe("WazuhClusterV5 schema", func() {
 		Expect(*got.Spec.Manager.LegacyAgents).To(BeTrue())
 		Expect(got.Spec.Manager.AgentsDisconnectionTime).To(Equal("15m"))
 		Expect(got.Spec.Manager.LogFormat).To(Equal("plain"))
+	})
+
+	It("requires a worker when autoscaling is on", func() {
+		c := newCluster("as0", "5.0.0")
+		c.Spec.Manager.Workers.Autoscaling = &wazuhv1.HPASpec{Enabled: true, MaxReplicas: 3}
+		err := k8sClient.Create(ctx, c)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("autoscaling needs replicas >= 1"))
+		c.Spec.Manager.Workers.Replicas = 1
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
 	})
 
 	It("rejects a Wazuh 4.x version and points to WazuhCluster", func() {

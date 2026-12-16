@@ -253,6 +253,7 @@ type ManagerNodeV5Spec struct {
 }
 
 // ManagerWorkersV5Spec configures the worker nodes.
+// +kubebuilder:validation:XValidation:rule="!(has(self.autoscaling) && self.autoscaling.enabled) || (has(self.replicas) && self.replicas >= 1)",message="autoscaling needs replicas >= 1: a HorizontalPodAutoscaler does nothing on zero replicas"
 type ManagerWorkersV5Spec struct {
 	// Replicas is the number of worker nodes.
 	// +optional
@@ -266,6 +267,11 @@ type ManagerWorkersV5Spec struct {
 	// +kubebuilder:default="10m"
 	DrainTimeout *metav1.Duration `json:"drainTimeout,omitempty"`
 
+	// Autoscaling creates a HorizontalPodAutoscaler on the scale subresource of the
+	// cluster: it sets replicas, and workers leave through the drain.
+	// +optional
+	Autoscaling *wazuhv1.HPASpec `json:"autoscaling,omitempty"`
+
 	ManagerNodeV5Spec `json:",inline"`
 }
 
@@ -278,6 +284,9 @@ type ComponentV5Status struct {
 	// RemovingSince is when the removal of RemovingNode started.
 	// +optional
 	RemovingSince *metav1.Time `json:"removingSince,omitempty"`
+	// Selector selects the pods of the component, for the scale subresource.
+	// +optional
+	Selector string `json:"selector,omitempty"`
 	// Message tells what the component waits for.
 	// +optional
 	Message string `json:"message,omitempty"`
@@ -324,6 +333,7 @@ type WazuhClusterV5Status struct {
 // manager nodes. Wazuh 4.x is deployed through the WazuhCluster kind.
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:subresource:scale:specpath=.spec.manager.workers.replicas,statuspath=.status.manager.workers.replicas,selectorpath=.status.manager.workers.selector
 // +kubebuilder:resource:shortName=wc5,categories=wazuh5
 // +kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.spec.version`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`

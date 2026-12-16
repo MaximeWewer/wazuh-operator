@@ -28,6 +28,8 @@ import (
 	. "github.com/onsi/gomega"
 	dto "github.com/prometheus/client_model/go"
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv1 "k8s.io/api/autoscaling/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -277,6 +279,45 @@ var _ = Describe("WazuhClusterV5 controller", func() {
 
 		reconcile("mx") // the cluster does not exist
 		Expect(metrics.WazuhAgentsConnected.DeleteLabelValues("mx", namespace)).To(BeFalse(), "already removed")
+	})
+
+	It("autoscales the workers through the scale subresource", func() {
+		Expect(k8sClient.Create(ctx, &wazuhv1alpha1.WazuhClusterV5{
+			ObjectMeta: metav1.ObjectMeta{Name: "as", Namespace: namespace},
+			Spec: wazuhv1alpha1.WazuhClusterV5Spec{Version: "5.0.0", Manager: wazuhv1alpha1.ManagerV5Spec{
+				Workers: wazuhv1alpha1.ManagerWorkersV5Spec{Replicas: 1,
+					Autoscaling: &wazuhv1.HPASpec{Enabled: true, MinReplicas: new(int32(1)), MaxReplicas: 4}}}},
+		})).To(Succeed())
+		reconcile("as")
+		h := &autoscalingv2.HorizontalPodAutoscaler{}
+		get("as-manager-worker", h)
+		Expect(h.Spec.ScaleTargetRef.Kind).To(Equal("WazuhClusterV5"))
+		Expect(h.Spec.ScaleTargetRef.Name).To(Equal("as"))
+		Expect(h.Spec.MaxReplicas).To(Equal(int32(4)))
+
+		c := &wazuhv1alpha1.WazuhClusterV5{}
+		get("as", c)
+		Expect(c.Status.Manager.Workers.Selector).To(ContainSubstring("wazuh.com/manager-node-type=worker"))
+
+		// What the HPA controller does.
+		scale := &autoscalingv1.Scale{}
+		Expect(k8sClient.SubResource("scale").Get(ctx, c, scale)).To(Succeed())
+		Expect(scale.Status.Selector).To(Equal(c.Status.Manager.Workers.Selector))
+		scale.Spec.Replicas = 3
+		Expect(k8sClient.SubResource("scale").Update(ctx, c, client.WithSubResourceBody(scale))).To(Succeed())
+		get("as", c)
+		Expect(c.Spec.Manager.Workers.Replicas).To(Equal(int32(3)))
+		reconcile("as")
+		sts := &appsv1.StatefulSet{}
+		get("as-manager-worker", sts)
+		Expect(*sts.Spec.Replicas).To(Equal(int32(3)))
+
+		get("as", c)
+		c.Spec.Manager.Workers.Autoscaling.Enabled = false
+		Expect(k8sClient.Update(ctx, c)).To(Succeed())
+		reconcile("as")
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "as-manager-worker"},
+			&autoscalingv2.HorizontalPodAutoscaler{}))).To(BeTrue())
 	})
 
 	It("refuses a name already used by a WazuhCluster", func() {

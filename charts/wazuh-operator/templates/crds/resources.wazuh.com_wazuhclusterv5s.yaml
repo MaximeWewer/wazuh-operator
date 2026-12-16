@@ -4514,6 +4514,87 @@ spec:
                                 x-kubernetes-list-type: atomic
                             type: object
                         type: object
+                      autoscaling:
+                        description: |-
+                          Autoscaling creates a HorizontalPodAutoscaler on the scale subresource of the
+                          cluster: it sets replicas, and workers leave through the drain.
+                        properties:
+                          behavior:
+                            description: Behavior configures the scaling behavior
+                              (optional advanced config)
+                            properties:
+                              scaleDown:
+                                description: ScaleDown configures scale down behavior
+                                properties:
+                                  selectPolicy:
+                                    description: SelectPolicy is the policy selection
+                                      (Max, Min, Disabled)
+                                    enum:
+                                    - Max
+                                    - Min
+                                    - Disabled
+                                    type: string
+                                  stabilizationWindowSeconds:
+                                    description: StabilizationWindowSeconds is the
+                                      stabilization window in seconds
+                                    format: int32
+                                    maximum: 3600
+                                    minimum: 0
+                                    type: integer
+                                type: object
+                              scaleUp:
+                                description: ScaleUp configures scale up behavior
+                                properties:
+                                  selectPolicy:
+                                    description: SelectPolicy is the policy selection
+                                      (Max, Min, Disabled)
+                                    enum:
+                                    - Max
+                                    - Min
+                                    - Disabled
+                                    type: string
+                                  stabilizationWindowSeconds:
+                                    description: StabilizationWindowSeconds is the
+                                      stabilization window in seconds
+                                    format: int32
+                                    maximum: 3600
+                                    minimum: 0
+                                    type: integer
+                                type: object
+                            type: object
+                            x-kubernetes-preserve-unknown-fields: true
+                          enabled:
+                            default: false
+                            description: Enabled enables HPA for the component
+                            type: boolean
+                          maxReplicas:
+                            default: 10
+                            description: MaxReplicas is the maximum number of replicas
+                            format: int32
+                            minimum: 1
+                            type: integer
+                          minReplicas:
+                            default: 1
+                            description: MinReplicas is the minimum number of replicas
+                            format: int32
+                            minimum: 1
+                            type: integer
+                          targetCPUUtilizationPercentage:
+                            default: 80
+                            description: TargetCPUUtilizationPercentage is the target
+                              CPU utilization for scaling
+                            format: int32
+                            maximum: 100
+                            minimum: 1
+                            type: integer
+                          targetMemoryUtilizationPercentage:
+                            description: TargetMemoryUtilizationPercentage is the
+                              target memory utilization for scaling
+                            format: int32
+                            maximum: 100
+                            minimum: 1
+                            type: integer
+                        type: object
                       drainTimeout:
                         default: 10m
                         description: |-
@@ -4654,6 +4735,11 @@ spec:
                           type: object
                         type: array
                     type: object
+                    x-kubernetes-validations:
+                    - message: 'autoscaling needs replicas >= 1: a HorizontalPodAutoscaler
+                        does nothing on zero replicas'
+                      rule: '!(has(self.autoscaling) && self.autoscaling.enabled)
+                        || (has(self.replicas) && self.replicas >= 1)'
                 type: object
               monitoring:
                 description: Monitoring settings.
@@ -4761,6 +4847,10 @@ spec:
                   replicas:
                     format: int32
                     type: integer
+                  selector:
+                    description: Selector selects the pods of the component, for the
+                      scale subresource.
+                    type: string
                 type: object
               indexer:
                 properties:
@@ -4782,6 +4872,10 @@ spec:
                   replicas:
                     format: int32
                     type: integer
+                  selector:
+                    description: Selector selects the pods of the component, for the
+                      scale subresource.
+                    type: string
                 type: object
               manager:
                 description: |-
@@ -4808,6 +4902,10 @@ spec:
                       replicas:
                         format: int32
                         type: integer
+                      selector:
+                        description: Selector selects the pods of the component, for
+                          the scale subresource.
+                        type: string
                     type: object
                   workers:
                     properties:
@@ -4829,6 +4927,10 @@ spec:
                       replicas:
                         format: int32
                         type: integer
+                      selector:
+                        description: Selector selects the pods of the component, for
+                          the scale subresource.
+                        type: string
                     type: object
                 type: object
               observedGeneration:
@@ -4848,5 +4950,9 @@ spec:
     served: true
     storage: true
     subresources:
+      scale:
+        labelSelectorPath: .status.manager.workers.selector
+        specReplicasPath: .spec.manager.workers.replicas
+        statusReplicasPath: .status.manager.workers.replicas
       status: {}
 {{- end }}

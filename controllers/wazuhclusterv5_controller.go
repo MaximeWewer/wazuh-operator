@@ -25,11 +25,13 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -121,6 +123,7 @@ func (r *WazuhClusterV5Reconciler) indexerClient(ctx context.Context, c *wazuhv1
 // +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclusterv5s/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclusterv5s/finalizers,verbs=update
 // +kubebuilder:rbac:groups=batch,resources=cronjobs,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=autoscaling,resources=horizontalpodautoscalers,verbs=get;list;watch;create;update;patch;delete
 
 // Reconcile brings the indexer and dashboard of a WazuhClusterV5 to the spec.
 func (r *WazuhClusterV5Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -578,7 +581,26 @@ func (r *WazuhClusterV5Reconciler) reconcileManager(ctx context.Context, c *wazu
 			return err
 		}
 	}
+	if err := r.reconcileWorkerAutoscaler(ctx, c); err != nil {
+		return err
+	}
 	return r.reconcileAgentPurge(ctx, c)
+}
+
+// reconcileWorkerAutoscaler applies the HorizontalPodAutoscaler of the workers, or
+// deletes it when autoscaling is off.
+func (r *WazuhClusterV5Reconciler) reconcileWorkerAutoscaler(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5) error {
+	desired := wazuh5.BuildWorkerAutoscaler(c)
+	if desired == nil {
+		h := &autoscalingv2.HorizontalPodAutoscaler{ObjectMeta: metav1.ObjectMeta{Name: wazuh5.NamesFor(c.Name).ManagerWorker(), Namespace: c.Namespace}}
+		return client.IgnoreNotFound(r.Delete(ctx, h))
+	}
+	h := &autoscalingv2.HorizontalPodAutoscaler{ObjectMeta: metav1.ObjectMeta{Name: desired.Name, Namespace: desired.Namespace}}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, h, func() error {
+		h.Labels, h.Spec = desired.Labels, desired.Spec
+		return controllerutil.SetControllerReference(c, h, r.Scheme)
+	})
+	return err
 }
 
 // reconcileAgentPurge applies the stale-agent purge CronJob, or deletes it when the
@@ -715,6 +737,8 @@ func (r *WazuhClusterV5Reconciler) updateReadiness(ctx context.Context, c *wazuh
 	c.Status.Indexer = keep(c.Status.Indexer, sets[n.Indexer()])
 	c.Status.Manager.Master = status(sets[n.ManagerMaster()])
 	c.Status.Manager.Workers = keep(c.Status.Manager.Workers, sets[n.ManagerWorker()])
+	// The scale subresource reads the worker pods through it.
+	c.Status.Manager.Workers.Selector = labels.SelectorFromSet(wazuh5.ManagerSelectorLabels(c.Name, wazuh5.NodeTypeWorker)).String()
 	removing := c.Status.Indexer.RemovingNode + c.Status.Manager.Workers.RemovingNode
 	c.Status.Dashboard = wazuhv1alpha1.ComponentV5Status{Replicas: *dep.Spec.Replicas, ReadyReplicas: dep.Status.ReadyReplicas}
 
@@ -783,6 +807,7 @@ func (r *WazuhClusterV5Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.Secret{}).
 		Owns(&corev1.ConfigMap{}).
 		Owns(&batchv1.CronJob{}).
+		Owns(&autoscalingv2.HorizontalPodAutoscaler{}).
 		// A restore stops the master and starts it again.
 		Watches(&wazuhv1alpha1.WazuhRestoreV5{}, handler.EnqueueRequestsFromMapFunc(
 			func(_ context.Context, o client.Object) []reconcile.Request {

@@ -344,6 +344,11 @@ func (in *ManagerWorkersV5Spec) DeepCopyInto(out *ManagerWorkersV5Spec) {
 		*out = new(metav1.Duration)
 		**out = **in
 	}
+	if in.Autoscaling != nil {
+		in, out := &in.Autoscaling, &out.Autoscaling
+		*out = new(v1.HPASpec)
+		(*in).DeepCopyInto(*out)
+	}
 	in.ManagerNodeV5Spec.DeepCopyInto(&out.ManagerNodeV5Spec)
 }
 
