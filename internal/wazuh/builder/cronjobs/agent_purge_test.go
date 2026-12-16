@@ -136,6 +136,9 @@ func TestAgentPurgeCronJobBuilder_BuildScript_DryRun(t *testing.T) {
 		if !strings.Contains(script, expected) {
 			t.Errorf("expected dry-run script to contain %q, got: %s", expected, script)
 		}
+	}	// GET /agents rejects agents_list=all (400): its agents_list takes agent IDs only.
+	if strings.Contains(script, `"$BASE/agents?agents_list=all&status=$ST&older_than=15d&select`) {
+		t.Errorf("the dry-run listing must not send agents_list=all: %s", script)
 	}
 }
 

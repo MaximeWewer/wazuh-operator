@@ -145,7 +145,8 @@ func (b *AgentPurgeCronJobBuilder) masterServiceFQDN() string {
 // It authenticates against the Manager API, then either lists (dry-run) or
 // deletes stale agents for each configured status. Self-signed TLS => curl -sk.
 // Note: agent id 000 (the manager) is never matched by the status/older_than
-// filters, so agents_list=all is safe.
+// filters, so agents_list=all is safe. GET /agents takes no agents_list=all: its
+// agents_list accepts agent IDs only, and lists every agent when omitted.
 func (b *AgentPurgeCronJobBuilder) buildScript() string {
 	fqdn := b.masterServiceFQDN()
 	statuses := strings.Join(b.statuses, " ")
@@ -172,7 +173,7 @@ fi
 for ST in %s; do
     if [ "%s" = "true" ]; then
         echo "[dry-run] agents status=$ST older_than=%dd:"
-        curl -sk -H "Authorization: Bearer $TOKEN" "$BASE/agents?agents_list=all&status=$ST&older_than=%dd&select=id,name,lastKeepAlive&limit=500"
+        curl -sk -H "Authorization: Bearer $TOKEN" "$BASE/agents?status=$ST&older_than=%dd&select=id,name,lastKeepAlive&limit=500"
     else
         echo "deleting agents status=$ST older_than=%dd"
         curl -sk -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/agents?agents_list=all&status=$ST&older_than=%dd"
