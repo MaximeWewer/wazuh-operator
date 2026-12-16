@@ -139,7 +139,7 @@ spec:
                 description: |-
                   Rules are auth-context matcher rules created inline and linked to this
                   role. Used with run_as to map an authenticated dashboard user onto this
-                  role (e.g. body {"FIND":{"user_name":"jdoe"}}).
+                  role (e.g. body {"FIND":{"user_name":"jdoe"{{`}}`}}).
                 items:
                   description: WazuhRoleRule is an inline Wazuh API authentication-context
                     rule.
@@ -147,7 +147,7 @@ spec:
                     body:
                       description: |-
                         Body is the auth-context matcher pushed as the rule definition, e.g.
-                        {"FIND":{"user_name":"jdoe"}} or {"MATCH":{"backend_roles":"admins"}}.
+                        {"FIND":{"user_name":"jdoe"{{`}}`}} or {"MATCH":{"backend_roles":"admins"{{`}}`}}.
                         The structure is free-form Wazuh rule syntax (FIND/MATCH/AND/OR) and is
                         validated by the Wazuh API on apply.
                       type: object
