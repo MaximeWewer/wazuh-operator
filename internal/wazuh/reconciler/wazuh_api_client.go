@@ -104,3 +104,9 @@ func getWazuhAPICredentials(ctx context.Context, c client.Client, t *clustertarg
 
 	return string(secret.Data[constants.SecretKeyAPIUsername]), string(secret.Data[constants.SecretKeyAPIPassword]), nil
 }
+
+// NewWazuhAPIClient builds a Server API client for a cluster target, with the
+// credentials and CA its kind uses.
+func NewWazuhAPIClient(ctx context.Context, c client.Client, t *clustertarget.Target) (*adapters.WazuhAPIAdapter, error) {
+	return buildWazuhAPIClient(ctx, c, t)
+}

@@ -223,6 +223,7 @@ rules:
   - wazuhclusters/finalizers
   - wazuhclusterv5s/finalizers
   - wazuhdecoders/finalizers
+  - wazuhenrollmenttokens/finalizers
   - wazuhfilebeats/finalizers
   - wazuhintegrations/finalizers
   - wazuhrestores/finalizers
@@ -258,6 +259,7 @@ rules:
   - wazuhclusters/status
   - wazuhclusterv5s/status
   - wazuhdecoders/status
+  - wazuhenrollmenttokens/status
   - wazuhfilebeats/status
   - wazuhintegrations/status
   - wazuhrestores/status
@@ -268,6 +270,16 @@ rules:
   - get
   - patch
   - update
+- apiGroups:
+  - resources.wazuh.com
+  resources:
+  - wazuhenrollmenttokens
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
 - apiGroups:
   - storage.k8s.io
   resources:
