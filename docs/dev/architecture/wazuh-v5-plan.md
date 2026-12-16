@@ -67,7 +67,7 @@ Checked against real 5.0.0 images before the code that depends on them is writte
   Service names plus `localhost`, `127.0.0.1`, `::1`; the manager refuses to start without `apid`.
   `remoted` loads its certificate at start only: a rotation needs a restart. Files must be
   `root:wazuh-manager 0640` regular files, not secret symlinks
-- [ ] **V9** Worker scale-down and drain still behave as in 4.x (phase 4)
+- [x] **V9** Worker scale-down and drain: `/cluster/{node}/stats` is gone; the drain reads `/cluster/{node}/daemons/stats` (remoted and analysisd queues)
 - [x] **V10** `prometheus-exporter` 3.6.0.0 loads and serves metrics. Installing it needs a config
   directory without the empty `admin_dn` of the shipped `opensearch.yml`, and `OPENSEARCH_PATH_CONF` set
 
@@ -131,7 +131,8 @@ once V1, V2 and V8 are validated on 5.0 images.
 - [x] Enrollment tokens for 5.x agents: `WazuhEnrollmentToken`, plus `manager.agentAddresses` for the certificate
 - [x] Indexer scale-down one node at a time (allocation filter, voting exclusion, no last copy on the
   node) and a readiness probe on cluster health
-- [ ] Drain, autoscaling, log rotation, agent purge, metrics
+- [x] Worker drain on scale-down (V9)
+- [ ] Autoscaling, log rotation, agent purge, metrics
 - [ ] `WazuhBackupV5`, `WazuhRestoreV5`
 
 ### 5. Detection content

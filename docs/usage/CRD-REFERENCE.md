@@ -774,6 +774,7 @@ Deploys a Wazuh 5.x cluster: indexer, manager (master and workers) and dashboard
 | `indexer.resources`, `image`, `service`, `nodeSelector`, `tolerations`, `affinity` | | | As for `WazuhCluster` |
 | `manager.master.resources`, `storageSize` (`5Gi`), `storageClassName`, `image`, `nodeSelector`, `tolerations`, `affinity` | | | Master node |
 | `manager.workers.replicas` | int | 0 | Worker nodes; same fields as the master |
+| `manager.workers.drainTimeout` | duration | `10m` | Longest wait for a worker leaving with a scale-down to empty its queues |
 | `manager.legacyAgents` | bool | true | Keep the 4.x agent listener (TCP 1514) open |
 | `manager.vulnerabilityDetection` | bool | true | Vulnerability detection module |
 | `manager.agentsDisconnectionTime` | string | `15m` | Disconnect agents without keepalive after this time |
@@ -831,6 +832,13 @@ it, and lifts both exclusions once its pod is gone. `status.indexer.removingNode
 `status.indexer.message` show the progress. Indices whose replicas cannot fit on the remaining
 nodes stay yellow; lower their `number_of_replicas` first. An indexer pod is ready only when
 its node sees an elected cluster manager.
+
+**Scaling down the workers.** The operator removes one worker at a time, from the highest
+ordinal, once it holds no queued event (remoted input queue, analysisd router and indexer
+queues, read from `/cluster/{node}/daemons/stats`), or once `drainTimeout` has passed, with a
+`WorkerDrainTimeout` warning event. Its agents reconnect to the other nodes through the agents
+Service and resend what they buffered. `status.manager.workers.removingNode` and `message`
+show the progress.
 
 **Status.** `phase` is `Progressing`, `Ready` or `Failed`; the `Ready` condition explains
 why (`NameConflict`, `CredentialsInvalid`, `UnsupportedVersion`).
