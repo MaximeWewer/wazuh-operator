@@ -37,6 +37,11 @@ type WazuhClusterV5Spec struct {
 	// +kubebuilder:default={}
 	Indexer IndexerV5Spec `json:"indexer,omitempty"`
 
+	// Manager settings: one master and optional workers.
+	// +optional
+	// +kubebuilder:default={}
+	Manager ManagerV5Spec `json:"manager,omitempty"`
+
 	// Dashboard settings.
 	// +optional
 	// +kubebuilder:default={}
@@ -151,12 +156,115 @@ type MonitoringV5Spec struct {
 }
 
 // ComponentV5Status reports the replicas of one component.
+// ManagerV5Spec configures the Wazuh 5 manager nodes.
+type ManagerV5Spec struct {
+	// Master node settings. The master serves the Server API and agent enrollment.
+	// +optional
+	// +kubebuilder:default={}
+	Master ManagerNodeV5Spec `json:"master,omitempty"`
+
+	// Workers settings. Agents connect to every manager node.
+	// +optional
+	// +kubebuilder:default={}
+	Workers ManagerWorkersV5Spec `json:"workers,omitempty"`
+
+	// LegacyAgents keeps the 4.x agent listener (TCP 1514) open, for agents not yet
+	// upgraded to 5.x.
+	// +optional
+	// +kubebuilder:default=true
+	LegacyAgents *bool `json:"legacyAgents,omitempty"`
+
+	// VulnerabilityDetection enables the vulnerability detection module.
+	// +optional
+	// +kubebuilder:default=true
+	VulnerabilityDetection *bool `json:"vulnerabilityDetection,omitempty"`
+
+	// AgentsDisconnectionTime after which an agent without keepalive is disconnected.
+	// +optional
+	// +kubebuilder:default="15m"
+	// +kubebuilder:validation:Pattern=`^[0-9]+[smhd]?$`
+	AgentsDisconnectionTime string `json:"agentsDisconnectionTime,omitempty"`
+
+	// LogFormat of the manager internal logs.
+	// +optional
+	// +kubebuilder:default=plain
+	// +kubebuilder:validation:Enum=plain;json;"plain,json"
+	LogFormat string `json:"logFormat,omitempty"`
+
+	// AgentsService settings of the Service agents connect to (1517, plus 1514 with
+	// legacyAgents, and enrollment on 1515).
+	// +optional
+	AgentsService *wazuhv1.ServiceSpec `json:"agentsService,omitempty"`
+
+	// APIService settings of the Server API Service (55000).
+	// +optional
+	APIService *wazuhv1.ServiceSpec `json:"apiService,omitempty"`
+}
+
+// LegacyAgentsEnabled reports whether the 4.x agent listener is open.
+func (m *ManagerV5Spec) LegacyAgentsEnabled() bool {
+	return m.LegacyAgents == nil || *m.LegacyAgents
+}
+
+// VulnerabilityDetectionEnabled reports whether the module is enabled.
+func (m *ManagerV5Spec) VulnerabilityDetectionEnabled() bool {
+	return m.VulnerabilityDetection == nil || *m.VulnerabilityDetection
+}
+
+// ManagerNodeV5Spec configures the pods of one manager node type.
+type ManagerNodeV5Spec struct {
+	// Resources of the manager container.
+	// +optional
+	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// StorageSize of the volume of each node.
+	// +optional
+	// +kubebuilder:default="5Gi"
+	StorageSize string `json:"storageSize,omitempty"`
+
+	// StorageClassName overrides spec.storageClassName for these nodes.
+	// +optional
+	StorageClassName *string `json:"storageClassName,omitempty"`
+
+	// Image overrides the manager image.
+	// +optional
+	Image *wazuhv1.ImageSpec `json:"image,omitempty"`
+
+	// +optional
+	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+
+	// +optional
+	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
+
+	// +optional
+	Affinity *corev1.Affinity `json:"affinity,omitempty"`
+}
+
+// ManagerWorkersV5Spec configures the worker nodes.
+type ManagerWorkersV5Spec struct {
+	// Replicas is the number of worker nodes.
+	// +optional
+	// +kubebuilder:default=0
+	// +kubebuilder:validation:Minimum=0
+	Replicas int32 `json:"replicas,omitempty"`
+
+	ManagerNodeV5Spec `json:",inline"`
+}
+
 type ComponentV5Status struct {
 	Replicas      int32 `json:"replicas,omitempty"`
 	ReadyReplicas int32 `json:"readyReplicas,omitempty"`
 }
 
 // WazuhClusterV5Status is the observed state of a WazuhClusterV5.
+// ManagerV5Status reports the manager nodes.
+type ManagerV5Status struct {
+	// +optional
+	Master ComponentV5Status `json:"master,omitempty"`
+	// +optional
+	Workers ComponentV5Status `json:"workers,omitempty"`
+}
+
 type WazuhClusterV5Status struct {
 	// ObservedGeneration is the generation the status was computed for.
 	// +optional
@@ -172,6 +280,9 @@ type WazuhClusterV5Status struct {
 
 	// +optional
 	Indexer ComponentV5Status `json:"indexer,omitempty"`
+
+	// +optional
+	Manager ManagerV5Status `json:"manager,omitempty"`
 
 	// +optional
 	Dashboard ComponentV5Status `json:"dashboard,omitempty"`
@@ -190,6 +301,8 @@ type WazuhClusterV5Status struct {
 // +kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.spec.version`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Indexer",type=integer,JSONPath=`.status.indexer.readyReplicas`
+// +kubebuilder:printcolumn:name="Master",type=integer,JSONPath=`.status.manager.master.readyReplicas`
+// +kubebuilder:printcolumn:name="Workers",type=integer,JSONPath=`.status.manager.workers.readyReplicas`
 // +kubebuilder:printcolumn:name="Dashboard",type=integer,JSONPath=`.status.dashboard.readyReplicas`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 type WazuhClusterV5 struct {
