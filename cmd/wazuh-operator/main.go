@@ -50,6 +50,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
+	wazuhv1alpha1 "github.com/MaximeWewer/wazuh-operator/api/v1alpha1"
 	"github.com/MaximeWewer/wazuh-operator/controllers"
 	"github.com/MaximeWewer/wazuh-operator/internal/health"
 	"github.com/MaximeWewer/wazuh-operator/internal/metrics"
@@ -78,6 +79,7 @@ func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 
 	utilruntime.Must(wazuhv1.AddToScheme(scheme))
+	utilruntime.Must(wazuhv1alpha1.AddToScheme(scheme))
 
 	// Register Prometheus Operator types
 	utilruntime.Must(monitoringv1.AddToScheme(scheme))

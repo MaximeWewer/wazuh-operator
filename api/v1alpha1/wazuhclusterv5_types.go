@@ -1,0 +1,219 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package v1alpha1
+
+import (
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
+)
+
+// WazuhClusterV5Spec defines a Wazuh 5 deployment.
+type WazuhClusterV5Spec struct {
+	// Version of Wazuh 5 to deploy. A WazuhClusterV5 deploys Wazuh 5.x only: Wazuh 4 is
+	// deployed through the WazuhCluster kind, and 4.x is not upgraded in place to 5.x.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Pattern=`^[0-9]+\.[0-9]+\.[0-9]+$`
+	// +kubebuilder:validation:XValidation:rule="self.startsWith('5.')",message="WazuhClusterV5 deploys Wazuh 5.x only; use the WazuhCluster kind for Wazuh 4"
+	Version string `json:"version"`
+
+	// Indexer settings.
+	// +optional
+	// +kubebuilder:default={}
+	Indexer IndexerV5Spec `json:"indexer,omitempty"`
+
+	// Dashboard settings.
+	// +optional
+	// +kubebuilder:default={}
+	Dashboard DashboardV5Spec `json:"dashboard,omitempty"`
+
+	// CredentialsSecretName names an existing Secret holding the deployment passwords
+	// (WAZUH_INDEXER_ADMIN_PASSWORD, WAZUH_INDEXER_KIBANASERVER_PASSWORD,
+	// WAZUH_INDEXER_MANAGER_PASSWORD, WAZUH_MANAGER_API_PASSWORD, WAZUH_MANAGER_WUI_PASSWORD).
+	// The operator never writes it. When empty, the operator generates <name>-credentials.
+	// The passwords are read once, when each component first starts: changing them later
+	// does not rotate them.
+	// +optional
+	CredentialsSecretName string `json:"credentialsSecretName,omitempty"`
+
+	// ImagePullSecrets for private registries.
+	// +optional
+	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
+
+	// StorageClassName used by every PVC unless a component sets its own.
+	// +optional
+	StorageClassName *string `json:"storageClassName,omitempty"`
+
+	// Monitoring settings.
+	// +optional
+	Monitoring *MonitoringV5Spec `json:"monitoring,omitempty"`
+}
+
+// IndexerV5Spec defines the Wazuh 5 indexer nodes.
+type IndexerV5Spec struct {
+	// Replicas is the number of indexer nodes.
+	// +optional
+	// +kubebuilder:default=1
+	// +kubebuilder:validation:Minimum=1
+	Replicas int32 `json:"replicas,omitempty"`
+
+	// Resources of the indexer container.
+	// +optional
+	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// StorageSize of each indexer data volume.
+	// +optional
+	// +kubebuilder:default="10Gi"
+	StorageSize string `json:"storageSize,omitempty"`
+
+	// StorageClassName overrides spec.storageClassName for the indexer volumes.
+	// +optional
+	StorageClassName *string `json:"storageClassName,omitempty"`
+
+	// Image overrides the indexer image.
+	// +optional
+	Image *wazuhv1.ImageSpec `json:"image,omitempty"`
+
+	// JavaOpts sets OPENSEARCH_JAVA_OPTS.
+	// +optional
+	// +kubebuilder:default="-Xms1g -Xmx1g"
+	JavaOpts string `json:"javaOpts,omitempty"`
+
+	// Service settings of the indexer client Service.
+	// +optional
+	Service *wazuhv1.ServiceSpec `json:"service,omitempty"`
+
+	// +optional
+	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+
+	// +optional
+	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
+
+	// +optional
+	Affinity *corev1.Affinity `json:"affinity,omitempty"`
+}
+
+// DashboardV5Spec defines the Wazuh 5 dashboard.
+type DashboardV5Spec struct {
+	// Enabled deploys the dashboard.
+	// +optional
+	// +kubebuilder:default=true
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Replicas is the number of dashboard pods.
+	// +optional
+	// +kubebuilder:default=1
+	// +kubebuilder:validation:Minimum=0
+	Replicas int32 `json:"replicas,omitempty"`
+
+	// Resources of the dashboard container.
+	// +optional
+	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// Image overrides the dashboard image.
+	// +optional
+	Image *wazuhv1.ImageSpec `json:"image,omitempty"`
+
+	// Service settings of the dashboard Service.
+	// +optional
+	Service *wazuhv1.ServiceSpec `json:"service,omitempty"`
+
+	// +optional
+	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+
+	// +optional
+	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
+
+	// +optional
+	Affinity *corev1.Affinity `json:"affinity,omitempty"`
+}
+
+// MonitoringV5Spec defines the metrics exporters.
+type MonitoringV5Spec struct {
+	// IndexerExporter installs the OpenSearch prometheus-exporter plugin in the indexer.
+	// +optional
+	IndexerExporter bool `json:"indexerExporter,omitempty"`
+}
+
+// ComponentV5Status reports the replicas of one component.
+type ComponentV5Status struct {
+	Replicas      int32 `json:"replicas,omitempty"`
+	ReadyReplicas int32 `json:"readyReplicas,omitempty"`
+}
+
+// WazuhClusterV5Status is the observed state of a WazuhClusterV5.
+type WazuhClusterV5Status struct {
+	// ObservedGeneration is the generation the status was computed for.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// Phase summarizes the cluster state: Pending, Progressing, Ready or Failed.
+	// +optional
+	Phase string `json:"phase,omitempty"`
+
+	// Version is the Wazuh version deployed.
+	// +optional
+	Version string `json:"version,omitempty"`
+
+	// +optional
+	Indexer ComponentV5Status `json:"indexer,omitempty"`
+
+	// +optional
+	Dashboard ComponentV5Status `json:"dashboard,omitempty"`
+
+	// +optional
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// WazuhClusterV5 deploys a Wazuh 5.x cluster: indexer, dashboard and, in a later release,
+// manager nodes. Wazuh 4.x is deployed through the WazuhCluster kind.
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:shortName=wc5,categories=wazuh5
+// +kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.spec.version`
+// +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
+// +kubebuilder:printcolumn:name="Indexer",type=integer,JSONPath=`.status.indexer.readyReplicas`
+// +kubebuilder:printcolumn:name="Dashboard",type=integer,JSONPath=`.status.dashboard.readyReplicas`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+type WazuhClusterV5 struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec   WazuhClusterV5Spec   `json:"spec,omitempty"`
+	Status WazuhClusterV5Status `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+
+// WazuhClusterV5List contains a list of WazuhClusterV5.
+type WazuhClusterV5List struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []WazuhClusterV5 `json:"items"`
+}
+
+// DashboardEnabled reports whether the dashboard is deployed.
+func (s *DashboardV5Spec) DashboardEnabled() bool {
+	return s.Enabled == nil || *s.Enabled
+}
+
+func init() {
+	SchemeBuilder.Register(&WazuhClusterV5{}, &WazuhClusterV5List{})
+}
