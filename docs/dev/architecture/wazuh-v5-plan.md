@@ -58,7 +58,11 @@ Checked against real 5.0.0 images before the code that depends on them is writte
 - [ ] **V6** Replacement for custom integrations and active responses (phase 5). Confirmed absent: the
   `wazuh-manager.conf` schema only has `auth`, `cluster`, `global`, `indexer`, `logging`, `remote`,
   `task-manager`, `vulnerability-detection`, `wdb`
-- [ ] **V7** 4.14 agents on a 5.0 manager: what works and what does not on ports 1514/1515 (phase 3)
+- [x] **V7** A 4.14.1 agent enrolls on 1515 with the authd password, connects on 1514 and shows as
+  `active`; analysisd processes its events, but none reach the indexer and it sends no inventory.
+  Port 1514 is only useful while agents are upgraded. A 5.0 agent enrolls only with an enrollment
+  token from `POST /agents/enrollment-tokens` (the token carries the address and the CA pin), and
+  then sends events and inventory on 1517
 - [x] **V8** `remoted.pem` and `apid.pem` are `serverAuth` pairs whose SANs cover the agent and API
   Service names plus `localhost`, `127.0.0.1`, `::1`; the manager refuses to start without `apid`.
   `remoted` loads its certificate at start only: a rotation needs a restart. Files must be
@@ -112,18 +116,21 @@ once V1, V2 and V8 are validated on 5.0 images.
 
 ### 3. Manager
 
-- [ ] `wazuh-manager.conf` builder (strict schema, mandatory `cluster` and `indexer` sections)
-- [ ] Master and worker StatefulSets: `/var/wazuh-manager`, `/etc/wazuh-manager`, volumes, probes
-- [ ] Certificates and credentials in place before startup
-- [ ] Direct indexer connection, no Filebeat
-- [ ] Services, ingress and network policies: 1517, 1516, 55000, optional 1514/1515 for 4.x agents
-- [ ] `wazuh-cluster` chart support
+- [x] `wazuh-manager.conf` builder (strict schema, mandatory `cluster` and `indexer` sections)
+- [x] Master and worker StatefulSets: `/var/wazuh-manager`, `/etc/wazuh-manager`, volumes, probes
+- [x] Certificates, credentials, cluster key and enrollment password in place before startup
+- [x] Direct indexer connection, no Filebeat
+- [x] Services and network policies (chart, ingress only): 1517, 1516, 55000, optional 1514/1515 for 4.x agents
+- [x] `wazuh-cluster` chart support
 
 **Done when** a 5.0 agent enrols and its events reach the indexer. First alpha release.
 
 ### 4. Server API and operations
 
 - [ ] `WazuhUser`, `WazuhRole`, `WazuhAgentGroup`, `WazuhAgentGroupAssignment` on 5.x
+- [ ] Enrollment tokens for 5.x agents (`agents/enrollment-tokens`)
+- [ ] Indexer scale-down without quorum loss (voting exclusions) and a readiness probe on cluster health:
+  3 to 1 in one step leaves the node without an elected cluster manager while it still reports ready
 - [ ] Drain, autoscaling, log rotation, agent purge, metrics
 - [ ] `WazuhBackupV5`, `WazuhRestoreV5`
 

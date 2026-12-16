@@ -755,8 +755,7 @@ Configuration for exposing services via Gateway API (HTTPRoute, TCPRoute, UDPRou
 
 ## WazuhClusterV5
 
-Deploys a Wazuh 5.x cluster. **Alpha:** this release deploys the indexer and the
-dashboard; the manager comes in a later release.
+Deploys a Wazuh 5.x cluster: indexer, manager (master and workers) and dashboard. **Alpha.**
 
 **API Group:** `resources.wazuh.com/v1alpha1`
 **Kind:** `WazuhClusterV5`
@@ -770,6 +769,13 @@ dashboard; the manager comes in a later release.
 | `indexer.storageClassName` | string | | Overrides `storageClassName` |
 | `indexer.javaOpts` | string | `-Xms1g -Xmx1g` | `OPENSEARCH_JAVA_OPTS` |
 | `indexer.resources`, `image`, `service`, `nodeSelector`, `tolerations`, `affinity` | | | As for `WazuhCluster` |
+| `manager.master.resources`, `storageSize` (`5Gi`), `storageClassName`, `image`, `nodeSelector`, `tolerations`, `affinity` | | | Master node |
+| `manager.workers.replicas` | int | 0 | Worker nodes; same fields as the master |
+| `manager.legacyAgents` | bool | true | Keep the 4.x agent listener (TCP 1514) open |
+| `manager.vulnerabilityDetection` | bool | true | Vulnerability detection module |
+| `manager.agentsDisconnectionTime` | string | `15m` | Disconnect agents without keepalive after this time |
+| `manager.logFormat` | string | `plain` | `plain`, `json` or `plain,json` |
+| `manager.agentsService`, `manager.apiService` | ServiceSpec | | Type, annotations, load balancer IP |
 | `dashboard.enabled` | bool | true | Deploy the dashboard |
 | `dashboard.replicas` | int | 1 | Dashboard pods |
 | `dashboard.resources`, `image`, `service`, `nodeSelector`, `tolerations`, `affinity` | | | As for `WazuhCluster` |
@@ -785,16 +791,39 @@ The operator generates them in the `<name>-credentials` Secret, unless
 `WAZUH_MANAGER_API_PASSWORD` and `WAZUH_MANAGER_WUI_PASSWORD`: 12 to 64 characters from
 `A-Z a-z 0-9 . , _ + : @ % ^ = ~ -`, with at least one of each class. The generated Secret
 is kept when the cluster is deleted, like the indexer volumes that hold the password hashes.
-Changing a password in the Secret does not rotate it.
+Changing a password in the Secret does not rotate it. The manager nodes share a cluster key,
+generated once in `<name>-manager-cluster-key`.
 
-**Certificates.** The operator creates a CA (`<name>-ca`) and the indexer, admin and
-dashboard certificates. A certificate is renewed 30 days before it expires, or when its CA
+**Manager.** The operator renders `wazuh-manager.conf` from the spec; it is rewritten on every
+pod start, so edits inside the pod are lost. Services:
+
+| Service | Ports | Pods |
+|---------|-------|------|
+| `<name>-manager-agents` | 1517 (5.x agents), 1514 (4.x agents, with `legacyAgents`) | all manager nodes |
+| `<name>-manager-enrollment` | 1515 (4.x agent enrollment) | master |
+| `<name>-manager-api` | 55000 (Server API) | master |
+| `<name>-manager-cluster` | 1516, headless | all manager nodes |
+
+5.x agents enroll with a token created through the Server API
+(`POST /agents/enrollment-tokens` with the `address` agents reach, such as
+`<name>-manager-agents.<namespace>.svc` or a load balancer name), passed to the agent as
+`WAZUH_ENROLLMENT_TOKEN`. 4.x agents enroll on 1515 with the password in the
+`<name>-manager-enrollment` Secret (key `password`); a new value restarts the manager. A 4.x
+agent stays connected to a 5.0 manager, but its events and inventory do not reach the indexer:
+upgrade the agents.
+
+**Certificates.** The operator creates a CA (`<name>-ca`) and the indexer, admin, dashboard
+and manager (`remoted`, `apid`) certificates. A certificate is renewed 30 days before it expires, or when its CA
 changes; the pods using it are then restarted.
 
-**Pods.** The 5.0 indexer and dashboard images must start as root: their entrypoint reads
+**Pods.** The 5.0 indexer, manager and dashboard images must start as root: their entrypoint reads
 the credentials, then runs the service as its own user. Do not set `runAsNonRoot` on them
 through a policy. The indexer also runs a privileged init container that sets
 `vm.max_map_count`.
+
+**Scaling down the indexer.** Not handled yet: lower `indexer.replicas` one node at a time,
+and never below a majority of the cluster manager nodes in one step. Going from 3 to 1 at
+once leaves the remaining node without an elected cluster manager.
 
 **Status.** `phase` is `Progressing`, `Ready` or `Failed`; the `Ready` condition explains
 why (`NameConflict`, `CredentialsInvalid`, `UnsupportedVersion`).
@@ -809,6 +838,9 @@ spec:
   version: 5.0.0
   indexer:
     replicas: 3
+  manager:
+    workers:
+      replicas: 2
   monitoring:
     indexerExporter: true
 ```
