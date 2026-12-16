@@ -66,14 +66,18 @@ reaches `main`, do not merge a `version-sync` pull request that adds a 5.x row.
 - [x] Same check in the reconciler, for objects stored before the schema change
 - [x] `wc4` short name, `wazuh4` category, "Wazuh 4.x only" descriptions
 
-### 1. Isolate Wazuh 4 (no behaviour change)
+### 1. Isolate Wazuh 4 (#71, no behaviour change)
 
-- [ ] Golden tests on the generated 4.x manifests and pod template hashes
-- [ ] Remove the unused blocking path (`ReconcileManager`, `ReconcileManagerWithCertHashes` and their helpers)
-- [ ] Cluster interface for shared code (OpenSearch, certificates, networking, monitoring), instead of `*WazuhCluster`
-- [ ] Wazuh 4 engine extracted behind the manager engine interface
+- [x] Golden tests on the generated 4.x objects (`controllers/testdata/golden`)
+- [x] Remove the unused blocking path (`ReconcileManager`, `ReconcileManagerWithCertHashes` and their helpers)
+- [x] Shared CRDs resolve their cluster with `internal/shared/clustertarget` instead of reading a `*WazuhCluster`
 
-**Done when** upgrading the operator restarts no pod on an existing 4.x cluster.
+Not needed any more: an engine interface inside the `WazuhCluster` controller. With a separate kind,
+`WazuhClusterV5` gets its own controller and the current one stays the Wazuh 4 engine as it is.
+Reusing the indexer, dashboard, certificate, networking and monitoring builders is decided in phase 2,
+once V1, V2 and V8 are validated on 5.0 images.
+
+**Done when** upgrading the operator restarts no pod on an existing 4.x cluster: golden files unchanged.
 
 ### 2. `WazuhClusterV5`: indexer and dashboard
 
@@ -81,7 +85,8 @@ reaches `main`, do not merge a `version-sync` pull request that adds a 5.x row.
 - [ ] 5.x version matrix (5.0.0, OpenSearch 3.6.0, exporter 3.6.0.0)
 - [ ] Indexer: paths, credentials at startup, removed plugins, `setup.yml`
 - [ ] Dashboard: 5.0 settings, `wazuh-internal-client` API user, CA and hostname verification
-- [ ] Optional `kind` in `clusterRefs`, `OpenSearch*` CRDs working on both versions
+- [ ] Optional `kind` in `clusterRefs`, dispatched by `clustertarget.Resolve`: `OpenSearch*` CRDs working on both versions
+- [ ] Reuse or fork the indexer, dashboard, certificate, networking and monitoring builders, per V1, V2 and V8
 - [ ] Name collision check
 
 ### 3. Manager
