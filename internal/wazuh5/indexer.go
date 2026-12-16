@@ -203,9 +203,11 @@ func BuildIndexerStatefulSet(p IndexerParams) *appsv1.StatefulSet {
 		`curl -fks https://localhost:%d/_plugins/_security/health | grep -q '"status":"UP"'`, portIndexerHTTP)}
 	// Ready means part of a cluster with an elected cluster manager: a node that lost the
 	// quorum still serves the security health endpoint, but no request.
+	// It authenticates with the admin certificate, not a password: a rotated
+	// password would otherwise make the node unready until it restarts.
 	readyCmd := []string{"/bin/sh", "-c", fmt.Sprintf(
-		`curl -fks -o /dev/null -u "admin:$(sed -n 's/^%s=//p' %s)" 'https://localhost:%d/_cluster/health?local=true'`,
-		KeyIndexerAdmin, CredentialsFilePath, portIndexerHTTP)}
+		`curl -fks -o /dev/null --cert %[1]s/%[2]s --key %[1]s/%[3]s 'https://localhost:%[4]d/_cluster/health?local=true'`,
+		indexerCertsPath, KeyAdminCert, KeyAdminKey, portIndexerHTTP)}
 	env := []corev1.EnvVar{
 		{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}},
 		{Name: "POD_NAMESPACE", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.namespace"}}},

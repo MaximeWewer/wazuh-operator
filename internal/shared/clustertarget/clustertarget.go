@@ -174,10 +174,9 @@ func (t *Target) DashboardBaseURL() string {
 // FromWazuhClusterV5 returns the target of a Wazuh 5 cluster.
 func FromWazuhClusterV5(cluster *wazuhv1alpha1.WazuhClusterV5) *Target {
 	n := wazuh5.NamesFor(cluster.Name)
-	credentials := cluster.Spec.CredentialsSecretName
-	if credentials == "" {
-		credentials = n.Credentials()
-	}
+	// The passwords the components use now, which may lag the desired ones
+	// while they are rotated.
+	credentials := n.AppliedCredentials()
 	ca := &SecretKeyRef{Name: n.CA(), Keys: []string{wazuh5.KeyCACert}}
 	return &Target{
 		Kind:             wazuhv1.ClusterKindWazuhClusterV5,

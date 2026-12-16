@@ -71,10 +71,7 @@ func BuildAgentPurgeCronJob(c *wazuhv1alpha1.WazuhClusterV5) *batchv1.CronJob {
 	if len(statuses) == 0 {
 		statuses = []string{"disconnected"}
 	}
-	credentials := c.Spec.CredentialsSecretName
-	if credentials == "" {
-		credentials = n.Credentials()
-	}
+	credentials := n.AppliedCredentials()
 	labels := Labels(c.Name, ComponentAgentPurge, c.Spec.Version)
 	img := c.Spec.Manager.Master.Image
 	return &batchv1.CronJob{

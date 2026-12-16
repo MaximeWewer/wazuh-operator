@@ -394,6 +394,7 @@ func main() {
 		Client:   mgr.GetClient(),
 		Scheme:   mgr.GetScheme(),
 		Recorder: mgr.GetEventRecorderFor("wazuhclusterv5-controller"),
+		Exec:     &podexec.SPDY{Config: mgr.GetConfig(), Clientset: k8sClientset},
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "WazuhClusterV5")
 		os.Exit(1)

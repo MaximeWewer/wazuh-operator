@@ -320,6 +320,72 @@ var _ = Describe("WazuhClusterV5 controller", func() {
 			&autoscalingv2.HorizontalPodAutoscaler{}))).To(BeTrue())
 	})
 
+	It("rotates the passwords changed in the credentials Secret", func() {
+		Expect(k8sClient.Create(ctx, &wazuhv1alpha1.WazuhClusterV5{
+			ObjectMeta: metav1.ObjectMeta{Name: "rot", Namespace: namespace},
+			Spec:       wazuhv1alpha1.WazuhClusterV5Spec{Version: "5.0.0"},
+		})).To(Succeed())
+		reconcile("rot")
+		desired, applied := &corev1.Secret{}, &corev1.Secret{}
+		get("rot-credentials", desired)
+		get("rot-credentials-applied", applied)
+		Expect(applied.Data).To(Equal(desired.Data), "a new cluster applies its desired passwords")
+
+		readyPod := func(name string, labels map[string]string) {
+			p := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels},
+				Spec:       corev1.PodSpec{NodeName: "node", Containers: []corev1.Container{{Name: "c", Image: "i"}}},
+			}
+			Expect(k8sClient.Create(ctx, p)).To(Succeed())
+			p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+			Expect(k8sClient.Status().Update(ctx, p)).To(Succeed())
+		}
+		readyPod("rot-indexer-0", wazuh5.SelectorLabels("rot", wazuh5.ComponentIndexer))
+		readyPod("rot-manager-master-0", wazuh5.ManagerSelectorLabels("rot", wazuh5.NodeTypeMaster))
+
+		desired.Data[wazuh5.KeyIndexerAdmin] = []byte("NewAdmin.Pass1")
+		desired.Data[wazuh5.KeyIndexerManager] = []byte("NewManager.Pass1")
+		desired.Data[wazuh5.KeyManagerAPI] = []byte("NewApi.Pass1")
+		Expect(k8sClient.Update(ctx, desired)).To(Succeed())
+
+		fx := &fakeExec{stdin: map[string]string{}}
+		r.Exec = fx
+		DeferCleanup(func() { r.Exec = nil })
+		c := &wazuhv1alpha1.WazuhClusterV5{}
+		get("rot", c)
+		rotated, err := r.rotateCredentials(ctx, c, desired.Data, applied)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rotated).To(BeTrue())
+
+		Expect(fx.ran("rot-indexer-0/wazuh-indexer: /bin/sh -c curl")).To(Equal(1))
+		patchBody := fx.stdin[strings.Join(wazuh5.IndexerPasswordsCommand(), " ")]
+		Expect(patchBody).To(ContainSubstring(`"path":"/admin/password","value":"NewAdmin.Pass1"`))
+		Expect(patchBody).To(ContainSubstring(`"path":"/wazuh-manager/password"`))
+		Expect(patchBody).NotTo(ContainSubstring("kibanaserver"))
+		Expect(fx.stdin[strings.Join(wazuh5.ManagerKeystoreCommand(), " ")]).To(Equal("NewManager.Pass1\n"))
+		Expect(fx.stdin[strings.Join(wazuh5.APIPasswordCommand("wazuh"), " ")]).To(Equal("NewApi.Pass1"))
+		Expect(fx.ran("wazuh-internal-client")).To(BeZero())
+
+		get("rot-credentials-applied", applied)
+		Expect(applied.Data).To(Equal(desired.Data))
+		Expect(applied.Annotations).To(HaveKey(wazuh5.AnnotationCredentialsHash + "-manager"))
+		Expect(applied.Annotations).NotTo(HaveKey(wazuh5.AnnotationCredentialsHash + "-dashboard"))
+
+		reconcile("rot")
+		master, dash := &appsv1.StatefulSet{}, &appsv1.Deployment{}
+		get("rot-manager-master", master)
+		get("rot-dashboard", dash)
+		Expect(master.Spec.Template.Annotations).To(HaveKey(wazuh5.AnnotationCredentialsHash), "the master restarts")
+		Expect(dash.Spec.Template.Annotations).NotTo(HaveKey(wazuh5.AnnotationCredentialsHash))
+		files := &corev1.Secret{}
+		get("rot-manager-credentials", files)
+		Expect(string(files.Data[wazuh5.CredentialsFileKey])).To(ContainSubstring("NewManager.Pass1"))
+
+		rotated, err = r.rotateCredentials(ctx, c, desired.Data, applied)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rotated).To(BeFalse(), "nothing left to rotate")
+	})
+
 	It("refuses a name already used by a WazuhCluster", func() {
 		Expect(k8sClient.Create(ctx, &wazuhv1.WazuhCluster{
 			ObjectMeta: metav1.ObjectMeta{Name: "same", Namespace: namespace},

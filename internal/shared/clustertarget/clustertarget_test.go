@@ -101,7 +101,7 @@ func TestResolveDispatchesOnKind(t *testing.T) {
 			Spec:       wazuhv1alpha1.WazuhClusterV5Spec{Version: "5.0.0"},
 		},
 		&corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "v5-credentials", Namespace: "wazuh"},
+			ObjectMeta: metav1.ObjectMeta{Name: "v5-credentials-applied", Namespace: "wazuh"},
 			Data:       map[string][]byte{"WAZUH_INDEXER_ADMIN_PASSWORD": []byte("pw")},
 		},
 	).Build()

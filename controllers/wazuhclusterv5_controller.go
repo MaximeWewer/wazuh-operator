@@ -50,6 +50,7 @@ import (
 	"github.com/MaximeWewer/wazuh-operator/internal/opensearch/security"
 	"github.com/MaximeWewer/wazuh-operator/internal/shared/clustertarget"
 	"github.com/MaximeWewer/wazuh-operator/internal/shared/patch"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/podexec"
 	wazuhreconciler "github.com/MaximeWewer/wazuh-operator/internal/wazuh/reconciler"
 	"github.com/MaximeWewer/wazuh-operator/internal/wazuh5"
 	"github.com/MaximeWewer/wazuh-operator/pkg/versions"
@@ -87,6 +88,8 @@ type WazuhClusterV5Reconciler struct {
 	Now func() time.Time
 	// IndexerClient returns an OpenSearch client of the cluster; tests replace it.
 	IndexerClient func(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5) (wazuh5.IndexerHTTP, error)
+	// Exec runs the commands that rotate passwords inside the pods.
+	Exec podexec.Executor
 }
 
 // workerQueues reads the queued events of a manager node through the Server API.
@@ -159,7 +162,12 @@ func (r *WazuhClusterV5Reconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, err
 	}
 
-	if err := r.reconcileObjects(ctx, cluster, passwords); err != nil {
+	applied, err := r.appliedCredentials(ctx, cluster, passwords)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("applied credentials: %w", err)
+	}
+
+	if err := r.reconcileObjects(ctx, cluster, applied); err != nil {
 		if apierrors.IsConflict(err) {
 			// An object changed since it was read: read it again.
 			return ctrl.Result{Requeue: true}, nil
@@ -176,6 +184,15 @@ func (r *WazuhClusterV5Reconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	r.recordMetrics(ctx, cluster, ready)
 	if !ready {
 		return ctrl.Result{RequeueAfter: v5RequeueWhileProgressing}, nil
+	}
+	// Passwords are rotated on a ready cluster; the next pass restarts the
+	// components that read a rotated one.
+	if rotated, err := r.rotateCredentials(ctx, cluster, passwords, applied); err != nil {
+		logger.Error(err, "rotate the Wazuh 5 passwords")
+		r.event(cluster, corev1.EventTypeWarning, "CredentialsRotationFailed", err.Error())
+		return ctrl.Result{RequeueAfter: v5RequeueWhileProgressing}, nil
+	} else if rotated {
+		return ctrl.Result{Requeue: true}, nil
 	}
 	// Refreshes the agent metrics.
 	return ctrl.Result{RequeueAfter: v5RequeueWhenReady}, nil
@@ -270,7 +287,8 @@ func (r *WazuhClusterV5Reconciler) passwords(ctx context.Context, c *wazuhv1alph
 	return s.Data, nil
 }
 
-func (r *WazuhClusterV5Reconciler) reconcileObjects(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5, passwords map[string][]byte) error {
+func (r *WazuhClusterV5Reconciler) reconcileObjects(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5, applied *corev1.Secret) error {
+	passwords := applied.Data
 	n := wazuh5.NamesFor(c.Name)
 
 	// Credentials files, one per component, with only its own passwords.
@@ -358,7 +376,7 @@ func (r *WazuhClusterV5Reconciler) reconcileObjects(ctx context.Context, c *wazu
 	}
 
 	// Manager.
-	if err := r.reconcileManager(ctx, c, patch.ComputeSecretHash(managerCerts)); err != nil {
+	if err := r.reconcileManager(ctx, c, patch.ComputeSecretHash(managerCerts), credentialsStamp(applied, wazuh5.ComponentManager)); err != nil {
 		return err
 	}
 
@@ -366,7 +384,9 @@ func (r *WazuhClusterV5Reconciler) reconcileObjects(ctx context.Context, c *wazu
 	if err := r.applyService(ctx, c, wazuh5.BuildDashboardService(c)); err != nil {
 		return err
 	}
-	return r.applyDeployment(ctx, c, wazuh5.BuildDashboardDeployment(c, patch.ComputeSecretHash(dashboardCerts)))
+	dash := wazuh5.BuildDashboardDeployment(c, patch.ComputeSecretHash(dashboardCerts))
+	wazuh5.StampCredentials(&dash.Spec.Template, credentialsStamp(applied, wazuh5.ComponentDashboard))
+	return r.applyDeployment(ctx, c, dash)
 }
 
 // scaleIndexerSafely lowers the indexer replicas one node at a time, each node excluded
@@ -512,7 +532,7 @@ func (r *WazuhClusterV5Reconciler) event(c *wazuhv1alpha1.WazuhClusterV5, kind, 
 }
 
 // reconcileManager applies the manager configuration, Services and nodes.
-func (r *WazuhClusterV5Reconciler) reconcileManager(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5, certHash string) error {
+func (r *WazuhClusterV5Reconciler) reconcileManager(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5, certHash, credentialsStamp string) error {
 	n := wazuh5.NamesFor(c.Name)
 
 	// The nodes of a cluster share one key. It is generated once and kept.
@@ -566,6 +586,7 @@ func (r *WazuhClusterV5Reconciler) reconcileManager(ctx context.Context, c *wazu
 		sts := wazuh5.BuildManagerStatefulSet(wazuh5.ManagerParams{
 			Cluster: c, NodeType: nodeType, CertHash: certHash, ConfigHash: configHash,
 		})
+		wazuh5.StampCredentials(&sts.Spec.Template, credentialsStamp)
 		if nodeType == wazuh5.NodeTypeMaster {
 			restore, err := activeRestore(ctx, r.Client, c)
 			if err != nil {
@@ -821,6 +842,8 @@ func (r *WazuhClusterV5Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 				}
 				return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: rs.Namespace, Name: rs.Spec.ClusterRef.Name}}}
 			})).
+		// The desired passwords: a change rotates them.
+		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.clustersForCredentials)).
 		Named("wazuhclusterv5").
 		Complete(r)
 }

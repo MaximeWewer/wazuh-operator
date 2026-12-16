@@ -46,6 +46,10 @@ func (n Names) DashboardCredentials() string {
 func (n Names) CA() string          { return n.Cluster + "-ca" }
 func (n Names) Credentials() string { return n.Cluster + "-credentials" }
 
+// AppliedCredentials holds the passwords the components use now; Credentials
+// holds the ones they should use, which the operator rotates to.
+func (n Names) AppliedCredentials() string { return n.Cluster + "-credentials-applied" }
+
 // ManagerAPI is the Service name the dashboard reaches the Server API through.
 func (n Names) ManagerAPI() string { return n.Cluster + "-manager-api" }
 
