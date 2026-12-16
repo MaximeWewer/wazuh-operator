@@ -108,7 +108,7 @@ func TestRestoreJob(t *testing.T) {
 	checkShell(t, "restore", script)
 	for _, want := range []string{
 		`--include 'nightly-*.tar.gz' "$REMOTE" | sort | tail -1`, `"$REMOTE/pre-restore/$PRE"`,
-		"rm -f /manager/queue/db/global.db-journal", "'queue/db/global.db'", "--no-overwrite-dir",
+		"rm -f /manager/queue/db/global.db-journal", "'queue/db/global.db'", "-type f -o -type l",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("restore script lacks %q:\n%s", want, script)

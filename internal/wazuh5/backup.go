@@ -205,8 +205,10 @@ cd /tmp/extract
 	fmt.Fprintf(&s, `FILES=""
 for p in %s; do [ -e "$p" ] && FILES="$FILES $p"; done
 [ -n "$FILES" ] || { echo "the archive holds none of the selected components" >&2; exit 1; }
+# Files and links only: some directories belong to root, whose mode the job cannot set.
 # shellcheck disable=SC2086
-tar -cf - $FILES | tar -xf - -C %s --no-overwrite-dir -m --no-same-owner
+find $FILES \( -type f -o -type l \) > /tmp/files
+tar -cf - -T /tmp/files | tar -xpf - -C %s -m --no-same-owner
 echo "restored:$FILES"
 printf '%%s' "$ARCHIVE" > /dev/termination-log
 `, shellWords(all), managerVolumeMount)
