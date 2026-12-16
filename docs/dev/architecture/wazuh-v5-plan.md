@@ -135,7 +135,7 @@ once V1, V2 and V8 are validated on 5.0 images.
 - [x] Agent purge (CronJob, API verified against the CA), metrics (replicas, agents, API)
 - [x] Log rotation: built into 5.0 (`modulesd`), no CronJob
 - [ ] Autoscaling
-- [ ] `WazuhBackupV5`, `WazuhRestoreV5`
+- [x] `WazuhBackupV5`, `WazuhRestoreV5`: Jobs on the master volume (the 5.0 manager image has no `tar`), online `sqlite3` copy of `global.db`, master stopped during a restore
 
 ### 5. Detection content
 

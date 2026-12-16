@@ -57,6 +57,7 @@ additional cluster when targeting more than one.
 - [WazuhCluster](#wazuhcluster)
 - [WazuhClusterV5](#wazuhclusterv5)
 - [WazuhEnrollmentToken](#wazuhenrollmenttoken)
+- [WazuhBackupV5 and WazuhRestoreV5](#wazuhbackupv5-and-wazuhrestorev5)
 - [OpenSearch Security CRDs](#opensearch-security-crds)
   - [OpenSearchUser](#opensearchuser)
   - [OpenSearchRole](#opensearchrole)
@@ -915,6 +916,94 @@ env:
   - name: WAZUH_ENROLLMENT_TOKEN
     valueFrom:
       secretKeyRef: {name: agents, key: token}
+```
+
+---
+
+## WazuhBackupV5 and WazuhRestoreV5
+
+Back up the manager of a WazuhClusterV5 to object storage, and restore it. **Alpha.** The
+indexer data is backed up with OpenSearch snapshots, and the certificates and passwords are
+Secrets: these kinds cover the manager state only.
+
+**API Group:** `resources.wazuh.com/v1alpha1`
+**Short Names:** `wbk5`, `wrs5` · **Category:** `wazuh5`
+
+### Components
+
+| Field | Default | Files of the master volume |
+|-------|---------|----------------------------|
+| `components.agentKeys` | `true` | `etc/client.keys`, `queue/rids`, `queue/agents-timestamp` |
+| `components.agentDatabase` | `true` | `queue/db/global.db`: agents and their groups |
+| `components.groups` | `true` | `etc/shared`, `multigroups` |
+| `components.customPaths` | | Extra paths under `etc/`, `queue/`, `data/`, `multigroups/` or `api-configuration/` |
+
+### WazuhBackupV5
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `clusterRef.name` | string | required | WazuhClusterV5 of the same namespace |
+| `components` | object | all | See above |
+| `schedule` | string | | Cron expression; without it the backup runs once (again on each spec change) |
+| `suspend` | bool | `false` | Stops scheduling |
+| `retention.maxBackups` | int | | Archives of this backup kept |
+| `retention.maxAge` | string | | Older archives are deleted (`30d`) |
+| `storage` | object | required | Same as `WazuhBackup.spec.storage` (S3, GCS, Azure); `prefix` may use `{{ .ClusterName }}` and `{{ .Namespace }}`, default `<cluster>/<namespace>` |
+| `timeout` | duration | `30m` | Longest run |
+| `image` | object | `backup-tools` | Image with `rclone`, `tar` and `sqlite3` |
+
+A backup Job mounts the master volume read-only on the node of the master (no `exec` into the
+manager, which has no `tar`) and runs as the `wazuh-manager` user. It copies `global.db` online
+with `sqlite3 .backup`; with an image without `sqlite3`, it takes the newest snapshot wazuh-db
+writes under `backup/db` (once a day by default). Archives are named
+`<backup>-<YYYYMMDD-HHMMSS>.tar.gz`; `status.lastBackup` names the last one.
+
+### WazuhRestoreV5
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `clusterRef.name` | string | required | WazuhClusterV5 of the same namespace |
+| `source.backupRef` | string | | WazuhBackupV5 whose storage holds the archive (its cluster may differ) |
+| `source.storage` | object | | Storage, without a WazuhBackupV5; needs `source.archive` |
+| `source.archive` | string | newest | Archive file name; with `backupRef`, the newest archive of that backup by default |
+| `components` | object | all | Parts of the archive to restore |
+| `preRestoreBackup` | bool | `true` | Uploads the current data under `pre-restore/` first |
+| `timeout` | duration | `30m` | Longest restore |
+
+A restore runs once and cannot be changed. It stops the master (`Stopping`), runs the restore
+Job on its volume (`Restoring`), then the master starts again, also when the restore fails
+(`Failed`): the master then keeps its previous data. Workers keep running and receive the agent
+keys from the master. Files of the volume that the archive does not hold stay in place.
+
+```yaml
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhBackupV5
+metadata:
+  name: nightly
+  namespace: wazuh
+spec:
+  clusterRef:
+    name: wazuh5
+  schedule: "0 2 * * *"
+  retention:
+    maxBackups: 7
+  storage:
+    type: s3
+    bucket: wazuh-backups
+    region: eu-west-1
+    credentialsSecret:
+      name: s3-creds
+---
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhRestoreV5
+metadata:
+  name: restore-nightly
+  namespace: wazuh
+spec:
+  clusterRef:
+    name: wazuh5
+  source:
+    backupRef: nightly
 ```
 
 ---
