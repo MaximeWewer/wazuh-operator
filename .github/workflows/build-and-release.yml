@@ -102,9 +102,12 @@ jobs:
           # Source of truth is the operator's curated compatibility matrix
           # (pkg/versions/versions.go). Each Wazuh version there maps to an exact
           # OpenSearch + Prometheus-exporter-plugin version, so the chart default
-          # must never exceed what the operator actually knows about.
+          # must never exceed what the operator actually knows about. The chart
+          # deploys a WazuhCluster, which is Wazuh 4.x only: a 5.x row must never
+          # become its default.
           WAZUH_VERSION=$(grep -oE '^[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+":' pkg/versions/versions.go \
             | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' \
+            | grep -E '^4\.' \
             | sort -V | tail -n 1)
           if [ -z "${WAZUH_VERSION}" ]; then
             echo "::error::Could not resolve a Wazuh version from pkg/versions/versions.go"

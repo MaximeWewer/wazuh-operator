@@ -572,26 +572,23 @@ func GetHotReloadAPIPath(openSearchVersion string) string {
 	return support.ReloadCertAPIPath
 }
 
-// IsWazuhVersionSupported returns true if the given Wazuh version is supported by the operator
+// WazuhClusterMajorVersion is the only Wazuh major a WazuhCluster deploys. Wazuh 5 is
+// not an in-place upgrade of 4.x: it is deployed through its own WazuhClusterV5 kind.
+const WazuhClusterMajorVersion = 4
+
+// IsWazuhVersionSupported returns true if a WazuhCluster can deploy the given Wazuh
+// version: 4.9.0 or later within the 4.x line.
 func IsWazuhVersionSupported(wazuhVersion string) bool {
 	v, err := ParseVersion(wazuhVersion)
 	if err != nil {
 		return false
 	}
-
-	// Support Wazuh 4.9+ (and future 5.x)
-	if v.Major >= 5 {
-		return true
-	}
-	if v.Major == 4 && v.Minor >= 9 {
-		return true
-	}
-	return false
+	return v.Major == WazuhClusterMajorVersion && v.Minor >= 9
 }
 
-// GetSupportedWazuhVersionRange returns the supported Wazuh version range
+// GetSupportedWazuhVersionRange returns the Wazuh version range a WazuhCluster supports
 func GetSupportedWazuhVersionRange() (minVersion, maxVersion string) {
-	return "4.9.0", "5.x.x"
+	return "4.9.0", "4.x.x"
 }
 
 // GetAllSupportedWazuhVersions returns all explicitly supported Wazuh versions

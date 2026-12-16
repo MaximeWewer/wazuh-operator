@@ -410,7 +410,7 @@ func TestIsWazuhVersionSupported(t *testing.T) {
 		{"4.14.0", true},
 		{"4.8.0", false},
 		{"4.7.0", false},
-		{"5.0.0", true},
+		{"5.0.0", false},
 		{"3.13.0", false},
 	}
 
@@ -452,8 +452,8 @@ func TestGetSupportedWazuhVersionRange(t *testing.T) {
 		t.Errorf("Expected min version 4.9.0, got %s", min)
 	}
 
-	if max != "5.x.x" {
-		t.Errorf("Expected max version 5.x.x, got %s", max)
+	if max != "4.x.x" {
+		t.Errorf("Expected max version 4.x.x, got %s", max)
 	}
 }
 
