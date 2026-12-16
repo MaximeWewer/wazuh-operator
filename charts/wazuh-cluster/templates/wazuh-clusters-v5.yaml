@@ -1,0 +1,14 @@
+{{- if .Values.clusterV5.enabled }}
+{{- if and .Values.cluster.enabled (eq .Values.clusterV5.name .Values.cluster.name) }}
+{{- fail "clusterV5.name must differ from cluster.name: a WazuhCluster and a WazuhClusterV5 cannot share a name" }}
+{{- end }}
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhClusterV5
+metadata:
+  name: {{ .Values.clusterV5.name }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "wazuh-cluster.labels" . | nindent 4 }}
+spec:
+  {{- toYaml .Values.clusterV5.spec | nindent 2 }}
+{{- end }}

@@ -1084,6 +1084,27 @@ cluster:
       dryRun: false
 
 
+# @section WazuhClusterV5 Configuration (alpha)
+# Wazuh 5 is not an in-place upgrade of Wazuh 4: it is deployed through its own kind.
+
+clusterV5:
+  # -- Deploy a WazuhClusterV5 (Wazuh 5.x). Use a name other than cluster.name.
+  enabled: false
+
+  # -- Name of the WazuhClusterV5 resource
+  name: wazuh5
+
+  # @extra clusterV5.spec WazuhClusterV5 specification (see CRD-REFERENCE.md)
+  spec:
+    version: "5.0.0"
+    indexer:
+      replicas: 1
+    manager:
+      workers:
+        replicas: 0
+    dashboard:
+      enabled: true
+
 # @section Backup Configuration
 # Configure backups for OpenSearch indices and Wazuh Manager data.
 # See [Backup & Restore Guide](../../docs/usage/features/backup-restore.md) for details.
