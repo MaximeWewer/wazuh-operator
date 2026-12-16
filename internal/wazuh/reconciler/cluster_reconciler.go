@@ -558,6 +558,9 @@ func (r *ClusterReconciler) reconcileMasterNonBlocking(ctx context.Context, clus
 
 	// Build StatefulSet with all fields
 	stsBuilder := deployments.NewManagerStatefulSetBuilder(cluster.Name, cluster.Namespace, "master")
+	if wazuhv1.ManagersStopped(cluster) {
+		stsBuilder.WithReplicas(0)
+	}
 	if version != "" {
 		stsBuilder.WithVersion(version)
 	}
@@ -906,6 +909,16 @@ func (r *ClusterReconciler) reconcileMasterNonBlocking(ctx context.Context, clus
 		// Record config hash change metric
 		metrics.RecordConfigHashChange(cluster.Name, cluster.Namespace, "master")
 		metrics.RecordPatchDetection(cluster.Name, cluster.Namespace, "master", "config-change")
+	}
+	// The replica count is not in the spec hash: a stop through
+	// AnnotationManagersStoppedBy, or the start after it, changes nothing
+	// else. Other replica changes stay with the hash (and the worker HPA).
+	if managersStopToggled(cluster, found, sts) {
+		needsUpdate = true
+		if updateReason != "" {
+			updateReason += "+"
+		}
+		updateReason += "replicas"
 	}
 	if specHash != "" && specHash != existingSpecHash {
 		needsUpdate = true
@@ -1275,6 +1288,9 @@ func (r *ClusterReconciler) reconcileWorkersNonBlocking(ctx context.Context, clu
 	}
 
 	// Build StatefulSet with all fields
+	if wazuhv1.ManagersStopped(cluster) {
+		replicas = 0
+	}
 	stsBuilder := deployments.NewWorkerStatefulSetBuilder(cluster.Name, cluster.Namespace)
 	stsBuilder.WithReplicas(replicas)
 	if version != "" {
@@ -1603,6 +1619,16 @@ func (r *ClusterReconciler) reconcileWorkersNonBlocking(ctx context.Context, clu
 		// Record config hash change metric
 		metrics.RecordConfigHashChange(cluster.Name, cluster.Namespace, "worker")
 		metrics.RecordPatchDetection(cluster.Name, cluster.Namespace, "worker", "config-change")
+	}
+	// The replica count is not in the spec hash: a stop through
+	// AnnotationManagersStoppedBy, or the start after it, changes nothing
+	// else. Other replica changes stay with the hash (and the worker HPA).
+	if managersStopToggled(cluster, found, sts) {
+		needsUpdate = true
+		if updateReason != "" {
+			updateReason += "+"
+		}
+		updateReason += "replicas"
 	}
 	if specHash != "" && specHash != existingSpecHash {
 		needsUpdate = true
@@ -2844,7 +2870,8 @@ func (r *ClusterReconciler) reconcileWorkerHPA(ctx context.Context, cluster *waz
 	// Check if HPA should be enabled
 	hpaEnabled := cluster.Spec.Manager != nil &&
 		cluster.Spec.Manager.Workers.HPA != nil &&
-		cluster.Spec.Manager.Workers.HPA.Enabled
+		cluster.Spec.Manager.Workers.HPA.Enabled &&
+		!wazuhv1.ManagersStopped(cluster)
 
 	if !hpaEnabled {
 		// If HPA should not exist, delete it if it does
@@ -2910,4 +2937,17 @@ func apiRequestTimeout(cluster *wazuhv1.WazuhCluster) int32 {
 		return 0
 	}
 	return *cluster.Spec.Manager.API.RequestTimeoutSeconds
+}
+
+// managersStopToggled reports a StatefulSet to scale down for
+// AnnotationManagersStoppedBy, or back up once it is removed.
+func managersStopToggled(cluster *wazuhv1.WazuhCluster, found, desired *appsv1.StatefulSet) bool {
+	current := int32(1)
+	if found.Spec.Replicas != nil {
+		current = *found.Spec.Replicas
+	}
+	if wazuhv1.ManagersStopped(cluster) {
+		return current != 0
+	}
+	return current == 0 && desired.Spec.Replicas != nil && *desired.Spec.Replicas > 0
 }

@@ -1551,3 +1551,14 @@ type IndexerMigrationStatus struct {
 func (m *IndexerMigrationStatus) Active() bool {
 	return m != nil && m.Phase != IndexerMigrationCompleted
 }
+
+// AnnotationManagersStoppedBy on a WazuhCluster scales its manager master and
+// workers to zero while it is set; its value names who stopped them, such as
+// a WazuhMigration. The volumes are kept, and removing the annotation starts
+// the managers again.
+const AnnotationManagersStoppedBy = "resources.wazuh.com/managers-stopped-by"
+
+// ManagersStopped reports whether the managers of the cluster are held stopped.
+func ManagersStopped(c *WazuhCluster) bool {
+	return c.Annotations[AnnotationManagersStoppedBy] != ""
+}

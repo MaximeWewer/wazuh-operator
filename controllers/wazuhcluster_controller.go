@@ -38,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -2480,7 +2481,7 @@ func (r *WazuhClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	})
 
 	ctrlBuilder := ctrl.NewControllerManagedBy(mgr).
-		For(&wazuhv1.WazuhCluster{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&wazuhv1.WazuhCluster{}, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, managersStoppedChanged))).
 		WithEventFilter(eventLogPredicate("WazuhCluster", &wazuhv1.WazuhCluster{})).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&appsv1.Deployment{}).
@@ -2671,4 +2672,16 @@ const ReasonUnsupportedVersion = "UnsupportedVersion"
 func isWazuhClusterVersion(version string) bool {
 	v, err := versions.ParseVersion(version)
 	return err == nil && v.Major == versions.WazuhClusterMajorVersion
+}
+
+// managersStoppedChanged passes a WazuhCluster whose managers-stopped annotation
+// was set or removed: it changes no generation.
+var managersStoppedChanged = predicate.Funcs{
+	CreateFunc:  func(event.CreateEvent) bool { return false },
+	DeleteFunc:  func(event.DeleteEvent) bool { return false },
+	GenericFunc: func(event.GenericEvent) bool { return false },
+	UpdateFunc: func(e event.UpdateEvent) bool {
+		return e.ObjectOld.GetAnnotations()[wazuhv1.AnnotationManagersStoppedBy] !=
+			e.ObjectNew.GetAnnotations()[wazuhv1.AnnotationManagersStoppedBy]
+	},
 }
