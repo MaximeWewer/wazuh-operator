@@ -191,6 +191,13 @@ type ManagerV5Spec struct {
 	// +kubebuilder:validation:Enum=plain;json;"plain,json"
 	LogFormat string `json:"logFormat,omitempty"`
 
+	// AgentAddresses are extra names or IP addresses agents reach the manager on, such
+	// as a load balancer name. They are added to the agent listener certificate, and an
+	// enrollment token can only carry an address the certificate holds.
+	// +optional
+	// +kubebuilder:validation:MaxItems=32
+	AgentAddresses []string `json:"agentAddresses,omitempty"`
+
 	// AgentsService settings of the Service agents connect to (1517, plus 1514 with
 	// legacyAgents, and enrollment on 1515).
 	// +optional

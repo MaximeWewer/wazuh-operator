@@ -145,7 +145,7 @@ func TestManagerCertData(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := NamesFor("w")
-	data, changed, err := ManagerCertData(ca, n, "ns", nil)
+	data, changed, err := ManagerCertData(ca, n, "ns", []string{"agents.example.com", "203.0.113.7"}, nil)
 	if err != nil || !changed {
 		t.Fatalf("first pass: %v %v", changed, err)
 	}
@@ -161,13 +161,16 @@ func TestManagerCertData(t *testing.T) {
 	}
 	block, _ = pem.Decode(data[KeyRemotedCert])
 	cert, _ = x509.ParseCertificate(block.Bytes)
-	for _, h := range []string{"w-manager-agents.ns.svc", "w-manager-enrollment.ns.svc.cluster.local", "w-manager-worker-1.w-manager-cluster.ns.svc"} {
+	for _, h := range []string{"w-manager-agents.ns.svc", "w-manager-enrollment.ns.svc.cluster.local", "w-manager-worker-1.w-manager-cluster.ns.svc", "agents.example.com", "203.0.113.7"} {
 		if err := cert.VerifyHostname(h); err != nil {
 			t.Errorf("remoted: %v", err)
 		}
 	}
-	if _, changed, _ := ManagerCertData(ca, n, "ns", data); changed {
+	if _, changed, _ := ManagerCertData(ca, n, "ns", []string{"agents.example.com", "203.0.113.7"}, data); changed {
 		t.Error("valid pairs must be kept")
+	}
+	if _, changed, _ := ManagerCertData(ca, n, "ns", []string{"agents.example.com", "203.0.113.8"}, data); !changed {
+		t.Error("a new agent address must renew the remoted pair")
 	}
 }
 

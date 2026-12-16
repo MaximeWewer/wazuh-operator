@@ -114,7 +114,8 @@ func serviceNames(svc, namespace string) []string {
 var loopbackNames = []string{"localhost"}
 
 // ManagerRemotedDNSNames are the names agents reach the manager on: the agent and
-// enrollment Services, and each node through the cluster Service.
+// enrollment Services, and each node through the cluster Service. Extra addresses of
+// the spec are added by ManagerCertData.
 func ManagerRemotedDNSNames(n Names, namespace string) []string {
 	dns := append(serviceNames(n.ManagerAgents(), namespace), serviceNames(n.ManagerEnrollment(), namespace)...)
 	dns = append(dns,
@@ -129,22 +130,32 @@ func ManagerAPIDNSNames(n Names, namespace string) []string {
 
 // ManagerCertData returns the manager Secret data: the remoted (agents) and apid
 // (Server API) server pairs and the CA certificate. Both carry 127.0.0.1 and ::1.
-func ManagerCertData(ca *certcommon.CAResult, n Names, namespace string, data map[string][]byte) (map[string][]byte, bool, error) {
+func ManagerCertData(ca *certcommon.CAResult, n Names, namespace string, agentAddresses []string, data map[string][]byte) (map[string][]byte, bool, error) {
 	out := copyData(data)
 	changed := setIfDifferent(out, KeyRootCA, ca.CertificatePEM)
+	remotedDNS, remotedIPs := ManagerRemotedDNSNames(n, namespace), []net.IP(nil)
+	for _, a := range agentAddresses {
+		if ip := net.ParseIP(a); ip != nil {
+			remotedIPs = append(remotedIPs, ip)
+		} else {
+			remotedDNS = append(remotedDNS, a)
+		}
+	}
 	for _, pair := range []struct {
 		cn, cert, key string
 		dns           []string
+		ips           []net.IP
 	}{
-		{"wazuh-manager-remoted", KeyRemotedCert, KeyRemotedKey, ManagerRemotedDNSNames(n, namespace)},
-		{"wazuh-manager-apid", KeyAPICert, KeyAPIKey, ManagerAPIDNSNames(n, namespace)},
+		{"wazuh-manager-remoted", KeyRemotedCert, KeyRemotedKey, remotedDNS, remotedIPs},
+		{"wazuh-manager-apid", KeyAPICert, KeyAPIKey, ManagerAPIDNSNames(n, namespace), nil},
 	} {
-		if !leafNeedsRenewal(out[pair.cert], out[pair.key], ca, pair.dns, x509.ExtKeyUsageServerAuth) {
+		if !leafNeedsRenewal(out[pair.cert], out[pair.key], ca, pair.dns, x509.ExtKeyUsageServerAuth) &&
+			certHasIPs(out[pair.cert], pair.ips) {
 			continue
 		}
 		cfg := opensearchcerts.DefaultNodeCertConfig(pair.cn)
 		cfg.DNSNames = pair.dns
-		cfg.IPAddresses = []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback}
+		cfg.IPAddresses = append([]net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback}, pair.ips...)
 		c, err := opensearchcerts.GenerateNodeCert(cfg, ca)
 		if err != nil {
 			return nil, false, fmt.Errorf("generate %s certificate: %w", pair.cn, err)
@@ -218,5 +229,26 @@ func setIfDifferent(data map[string][]byte, key string, value []byte) bool {
 		return false
 	}
 	data[key] = value
+	return true
+}
+
+// certHasIPs reports whether the certificate carries every address of ips.
+func certHasIPs(certPEM []byte, ips []net.IP) bool {
+	if len(ips) == 0 {
+		return true
+	}
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		return false
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return false
+	}
+	for _, ip := range ips {
+		if cert.VerifyHostname(ip.String()) != nil {
+			return false
+		}
+	}
 	return true
 }

@@ -211,7 +211,7 @@ func (r *WazuhClusterV5Reconciler) reconcileObjects(ctx context.Context, c *wazu
 		return err
 	}
 	if err := r.applySecret(ctx, c, n.ManagerCerts(), wazuh5.ComponentManager, func(cur map[string][]byte) (map[string][]byte, error) {
-		d, _, err := wazuh5.ManagerCertData(ca, n, c.Namespace, cur)
+		d, _, err := wazuh5.ManagerCertData(ca, n, c.Namespace, c.Spec.Manager.AgentAddresses, cur)
 		managerCerts = d
 		return d, err
 	}); err != nil {

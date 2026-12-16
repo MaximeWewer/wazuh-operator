@@ -2330,6 +2330,15 @@ spec:
                 default: {}
                 description: 'Manager settings: one master and optional workers.'
                 properties:
+                  agentAddresses:
+                    description: |-
+                      AgentAddresses are extra names or IP addresses agents reach the manager on, such
+                      as a load balancer name. They are added to the agent listener certificate, and an
+                      enrollment token can only carry an address the certificate holds.
+                    items:
+                      type: string
+                    maxItems: 32
+                    type: array
                   agentsDisconnectionTime:
                     default: 15m
                     description: AgentsDisconnectionTime after which an agent without
