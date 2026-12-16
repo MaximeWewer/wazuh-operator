@@ -254,6 +254,7 @@ rules:
   - wazuhagentgroupassignments/status
   - wazuhagentgroups/status
   - wazuhbackups/status
+  - wazuhbackupv5s/status
   - wazuhcdblists/status
   - wazuhcertificates/status
   - wazuhclusters/status
@@ -263,6 +264,7 @@ rules:
   - wazuhfilebeats/status
   - wazuhintegrations/status
   - wazuhrestores/status
+  - wazuhrestorev5s/status
   - wazuhroles/status
   - wazuhrules/status
   - wazuhusers/status
@@ -273,7 +275,9 @@ rules:
 - apiGroups:
   - resources.wazuh.com
   resources:
+  - wazuhbackupv5s
   - wazuhenrollmenttokens
+  - wazuhrestorev5s
   verbs:
   - get
   - list

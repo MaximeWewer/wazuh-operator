@@ -196,6 +196,8 @@ rules:
   - wazuhclusters
   - wazuhclusterv5s
   - wazuhenrollmenttokens
+  - wazuhbackupv5s
+  - wazuhrestorev5s
   - wazuhcertificates
   - wazuhdecoders
   - wazuhfilebeats
@@ -238,6 +240,8 @@ rules:
   - wazuhclusters/finalizers
   - wazuhclusterv5s/finalizers
   - wazuhenrollmenttokens/finalizers
+  - wazuhbackupv5s/finalizers
+  - wazuhrestorev5s/finalizers
   - wazuhcertificates/finalizers
   - wazuhdecoders/finalizers
   - wazuhfilebeats/finalizers
@@ -274,6 +278,8 @@ rules:
   - wazuhclusters/status
   - wazuhclusterv5s/status
   - wazuhenrollmenttokens/status
+  - wazuhbackupv5s/status
+  - wazuhrestorev5s/status
   - wazuhcertificates/status
   - wazuhdecoders/status
   - wazuhfilebeats/status

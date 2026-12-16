@@ -36,8 +36,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	wazuhv1alpha1 "github.com/MaximeWewer/wazuh-operator/api/v1alpha1"
@@ -557,6 +559,16 @@ func (r *WazuhClusterV5Reconciler) reconcileManager(ctx context.Context, c *wazu
 		sts := wazuh5.BuildManagerStatefulSet(wazuh5.ManagerParams{
 			Cluster: c, NodeType: nodeType, CertHash: certHash, ConfigHash: configHash,
 		})
+		if nodeType == wazuh5.NodeTypeMaster {
+			restore, err := activeRestore(ctx, r.Client, c)
+			if err != nil {
+				return err
+			}
+			if restore != "" {
+				// The restore job writes the master volume.
+				sts.Spec.Replicas = new(int32(0))
+			}
+		}
 		if nodeType == wazuh5.NodeTypeWorker {
 			if err := r.drainWorkerBeforeRemoval(ctx, c, sts); err != nil {
 				return err
@@ -708,7 +720,14 @@ func (r *WazuhClusterV5Reconciler) updateReadiness(ctx context.Context, c *wazuh
 
 	ready := dep.Status.ObservedGeneration == dep.Generation &&
 		dep.Status.ReadyReplicas == *dep.Spec.Replicas && dep.Status.UpdatedReplicas == *dep.Spec.Replicas
-	ready = ready && removing == "" && *sets[n.Indexer()].Spec.Replicas == max(c.Spec.Indexer.Replicas, 1) &&
+	restore, err := activeRestore(ctx, r.Client, c)
+	if err != nil {
+		return false, err
+	}
+	if restore != "" {
+		c.Status.Manager.Master.Message = "stopped by the restore " + restore
+	}
+	ready = ready && restore == "" && removing == "" && *sets[n.Indexer()].Spec.Replicas == max(c.Spec.Indexer.Replicas, 1) &&
 		*sets[n.ManagerWorker()].Spec.Replicas == c.Spec.Manager.Workers.Replicas
 	for _, sts := range sets {
 		ready = ready && sts.Status.ObservedGeneration == sts.Generation &&
@@ -719,7 +738,7 @@ func (r *WazuhClusterV5Reconciler) updateReadiness(ctx context.Context, c *wazuh
 		r.setStatus(ctx, c, PhaseV5Ready, metav1.ConditionTrue, ReasonV5Ready, "indexer, manager and dashboard are ready")
 	} else {
 		var msg strings.Builder
-		for _, m := range []string{c.Status.Indexer.Message, c.Status.Manager.Workers.Message} {
+		for _, m := range []string{c.Status.Indexer.Message, c.Status.Manager.Master.Message, c.Status.Manager.Workers.Message} {
 			if m != "" {
 				msg.WriteString(m + "; ")
 			}
@@ -764,6 +783,15 @@ func (r *WazuhClusterV5Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.Secret{}).
 		Owns(&corev1.ConfigMap{}).
 		Owns(&batchv1.CronJob{}).
+		// A restore stops the master and starts it again.
+		Watches(&wazuhv1alpha1.WazuhRestoreV5{}, handler.EnqueueRequestsFromMapFunc(
+			func(_ context.Context, o client.Object) []reconcile.Request {
+				rs, ok := o.(*wazuhv1alpha1.WazuhRestoreV5)
+				if !ok {
+					return nil
+				}
+				return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: rs.Namespace, Name: rs.Spec.ClusterRef.Name}}}
+			})).
 		Named("wazuhclusterv5").
 		Complete(r)
 }

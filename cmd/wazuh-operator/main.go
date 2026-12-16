@@ -369,6 +369,19 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "WazuhEnrollmentToken")
 		os.Exit(1)
 	}
+	for name, rec := range map[string]interface{ SetupWithManager(ctrl.Manager) error }{
+		"WazuhBackupV5": &controllers.WazuhBackupV5Reconciler{
+			Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Recorder: mgr.GetEventRecorderFor("wazuhbackupv5-controller"),
+		},
+		"WazuhRestoreV5": &controllers.WazuhRestoreV5Reconciler{
+			Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Recorder: mgr.GetEventRecorderFor("wazuhrestorev5-controller"),
+		},
+	} {
+		if err := rec.SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", name)
+			os.Exit(1)
+		}
+	}
 	if err := (&controllers.WazuhClusterV5Reconciler{
 		Client:   mgr.GetClient(),
 		Scheme:   mgr.GetScheme(),
