@@ -125,13 +125,15 @@ const (
 // +kubebuilder:object:root=true
 // +kubebuilder:storageversion
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:scope=Namespaced,shortName=wdecoder
+// +kubebuilder:resource:scope=Namespaced,shortName=wdecoder,categories=wazuh4
 // +kubebuilder:printcolumn:name="Decoder",type=string,JSONPath=`.spec.decoderName`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Target",type=string,JSONPath=`.spec.targetNodes`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // WazuhDecoder is the Schema for the wazuhdecoders API
+//
+// Wazuh 4.x only: it applies to WazuhCluster resources.
 type WazuhDecoder struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

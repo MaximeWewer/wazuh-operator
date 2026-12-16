@@ -197,7 +197,7 @@ const (
 // +kubebuilder:object:root=true
 // +kubebuilder:storageversion
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:scope=Namespaced,shortName=war
+// +kubebuilder:resource:scope=Namespaced,shortName=war,categories=wazuh4
 // +kubebuilder:printcolumn:name="Name",type=string,JSONPath=`.spec.name`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Location",type=string,JSONPath=`.spec.location`
@@ -205,6 +205,8 @@ const (
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // WazuhActiveResponse is the Schema for the wazuhactiveresponses API.
+//
+// Wazuh 4.x only: it applies to WazuhCluster resources.
 type WazuhActiveResponse struct {
 	metav1.TypeMeta `json:",inline"`
 

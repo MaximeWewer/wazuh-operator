@@ -8,6 +8,8 @@ metadata:
 spec:
   group: resources.wazuh.com
   names:
+    categories:
+    - wazuh4
     kind: WazuhDecoder
     listKind: WazuhDecoderList
     plural: wazuhdecoders
@@ -32,7 +34,10 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: WazuhDecoder is the Schema for the wazuhdecoders API
+        description: |-
+          WazuhDecoder is the Schema for the wazuhdecoders API
+
+          Wazuh 4.x only: it applies to WazuhCluster resources.
         properties:
           apiVersion:
             description: |-

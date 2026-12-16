@@ -8,6 +8,8 @@ metadata:
 spec:
   group: resources.wazuh.com
   names:
+    categories:
+    - wazuh4
     kind: WazuhBackup
     listKind: WazuhBackupList
     plural: wazuhbackups
@@ -35,7 +37,10 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: WazuhBackup is the Schema for scheduling Wazuh Manager data backups
+        description: |-
+          WazuhBackup is the Schema for scheduling Wazuh Manager data backups
+
+          Wazuh 4.x only: it applies to WazuhCluster resources.
         properties:
           apiVersion:
             description: |-

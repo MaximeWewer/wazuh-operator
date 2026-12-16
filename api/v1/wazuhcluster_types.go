@@ -1353,7 +1353,7 @@ const (
 // +kubebuilder:object:root=true
 // +kubebuilder:storageversion
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:scope=Namespaced,shortName=wc
+// +kubebuilder:resource:scope=Namespaced,shortName=wc;wc4,categories=wazuh4
 // +kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.spec.version`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Manager",type=string,JSONPath=`.status.manager.phase`
@@ -1362,6 +1362,8 @@ const (
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // WazuhCluster is the Schema for the wazuhclusters API
+//
+// Wazuh 4.x only: deploy Wazuh 5 with the WazuhClusterV5 kind.
 type WazuhCluster struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

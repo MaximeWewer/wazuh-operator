@@ -2,6 +2,20 @@
 
 This document provides a complete reference for all Custom Resource Definitions (CRDs) supported by the Wazuh Operator.
 
+## Wazuh versions
+
+`WazuhCluster` deploys **Wazuh 4.x only** (4.9.0 or later). Wazuh 5 is not an in-place
+upgrade of 4.x: it will be deployed through its own `WazuhClusterV5` kind, and a
+`WazuhCluster` refuses a 5.x `spec.version`.
+
+The CRDs that only work with Wazuh 4.x are in the `wazuh4` category:
+
+```bash
+kubectl get wazuh4 -A   # WazuhCluster, WazuhRule, WazuhDecoder, WazuhCDBList, WazuhFilebeat,
+                        # WazuhIntegration, WazuhActiveResponse, WazuhBackup, WazuhRestore, WazuhCertificate
+kubectl get wc4 -A      # WazuhCluster (also: wc)
+```
+
 ## Cluster references
 
 Resource CRDs reference the WazuhCluster they apply to via either
@@ -71,13 +85,13 @@ The main CRD for deploying a complete Wazuh stack (Manager, Indexer, Dashboard).
 
 **API Group:** `resources.wazuh.com/v1`
 **Kind:** `WazuhCluster`
-**Short Name:** `wc`
+**Short Names:** `wc`, `wc4` · **Category:** `wazuh4`
 
 ### Spec Fields
 
 | Field              | Type                                      | Required | Default | Description                   |
 | ------------------ | ----------------------------------------- | -------- | ------- | ----------------------------- |
-| `version`          | string                                    | **Yes**  | -       | Wazuh version (format: X.Y.Z) |
+| `version`          | string                                    | **Yes**  | -       | Wazuh 4.x version (format: 4.Y.Z) |
 | `storageClassName` | string                                    | No       | -       | Storage class for all PVCs    |
 | `imagePullSecrets` | []LocalObjectReference                    | No       | -       | Image pull secrets            |
 | `tls`              | [TLSConfig](#tlsconfig)                   | No       | -       | TLS configuration             |

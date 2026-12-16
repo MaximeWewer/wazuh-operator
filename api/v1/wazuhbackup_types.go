@@ -269,7 +269,7 @@ type WazuhBackupStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:storageversion
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:scope=Namespaced,shortName=wbak
+// +kubebuilder:resource:scope=Namespaced,shortName=wbak,categories=wazuh4
 // +kubebuilder:printcolumn:name="Cluster",type=string,JSONPath=`.spec.clusterRef.name`
 // +kubebuilder:printcolumn:name="Schedule",type=string,JSONPath=`.spec.schedule`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
@@ -277,6 +277,8 @@ type WazuhBackupStatus struct {
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // WazuhBackup is the Schema for scheduling Wazuh Manager data backups
+//
+// Wazuh 4.x only: it applies to WazuhCluster resources.
 type WazuhBackup struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

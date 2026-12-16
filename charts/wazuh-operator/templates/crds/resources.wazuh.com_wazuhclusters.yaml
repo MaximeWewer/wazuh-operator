@@ -9,11 +9,14 @@ metadata:
 spec:
   group: resources.wazuh.com
   names:
+    categories:
+    - wazuh4
     kind: WazuhCluster
     listKind: WazuhClusterList
     plural: wazuhclusters
     shortNames:
     - wc
+    - wc4
     singular: wazuhcluster
   scope: Namespaced
   versions:
@@ -39,7 +42,10 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: WazuhCluster is the Schema for the wazuhclusters API
+        description: |-
+          WazuhCluster is the Schema for the wazuhclusters API
+
+          Wazuh 4.x only: deploy Wazuh 5 with the WazuhClusterV5 kind.
         properties:
           apiVersion:
             description: |-

@@ -262,7 +262,7 @@ const (
 // +kubebuilder:object:root=true
 // +kubebuilder:storageversion
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:scope=Namespaced,shortName=wcdb
+// +kubebuilder:resource:scope=Namespaced,shortName=wcdb,categories=wazuh4
 // +kubebuilder:printcolumn:name="List",type=string,JSONPath=`.spec.listName`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Entries",type=integer,JSONPath=`.status.entryCount`
@@ -270,6 +270,8 @@ const (
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // WazuhCDBList is the Schema for the wazuhcdblists API.
+//
+// Wazuh 4.x only: it applies to WazuhCluster resources.
 type WazuhCDBList struct {
 	metav1.TypeMeta `json:",inline"`
 
