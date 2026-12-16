@@ -138,3 +138,26 @@ func TestDefaultIndexerReplicas(t *testing.T) {
 		t.Errorf("advanced mode: replicas = %d, want 0", advanced.Spec.Indexer.Replicas)
 	}
 }
+
+func TestValidateVersion(t *testing.T) {
+	tests := []struct {
+		version string
+		wantErr string
+	}{
+		{"4.9.0", ""},
+		{"4.14.11", ""},
+		{"", "version is required"},
+		{"4.14", "semver"},
+		{"5.0.0", "WazuhClusterV5"},
+		{"14.0.0", "WazuhClusterV5"},
+	}
+	for _, tt := range tests {
+		err := validateVersion(tt.version)
+		switch {
+		case tt.wantErr == "" && err != nil:
+			t.Errorf("validateVersion(%q) = %v, want no error", tt.version, err)
+		case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
+			t.Errorf("validateVersion(%q) = %v, want an error containing %q", tt.version, err, tt.wantErr)
+		}
+	}
+}

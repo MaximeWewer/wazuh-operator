@@ -23,9 +23,11 @@ import (
 
 // WazuhClusterSpec defines the desired state of WazuhCluster
 type WazuhClusterSpec struct {
-	// Version of Wazuh to deploy
+	// Version of Wazuh to deploy. A WazuhCluster deploys Wazuh 4.x only: Wazuh 5 is not
+	// an in-place upgrade of 4.x and is deployed through the WazuhClusterV5 kind.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Pattern=`^[0-9]+\.[0-9]+\.[0-9]+$`
+	// +kubebuilder:validation:XValidation:rule="self.startsWith('4.')",message="WazuhCluster deploys Wazuh 4.x only; use the WazuhClusterV5 kind for Wazuh 5"
 	Version string `json:"version"`
 
 	// License type for the cluster
