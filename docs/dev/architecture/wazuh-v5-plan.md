@@ -33,7 +33,7 @@ Wazuh 5.0 is not an in-place upgrade from 4.x: it is a new deployment that runs 
 | `WazuhBackup`, `WazuhRestore` | `WazuhBackupV5`, `WazuhRestoreV5` |
 | `WazuhFilebeat` | None, Filebeat is removed |
 | `WazuhIntegration`, `WazuhActiveResponse` | None for now, see V6; `WazuhIntegrationV5` is the Content Manager container |
-| `WazuhCertificate` | To be decided, see V8 |
+| `WazuhCertificate` | Not needed: the cluster generates and renews its certificates, a pre-created `<name>-ca` Secret brings your own CA (V8) |
 | `OpenSearch*`, `WazuhUser`, `WazuhRole`, `WazuhAgentGroup`, `WazuhAgentGroupAssignment` | Shared |
 
 Shared CRDs select their target with an optional `kind` in `clusterRefs`, defaulting to `WazuhCluster`.
@@ -149,7 +149,8 @@ once V1, V2 and V8 are validated on 5.0 images.
 
 - [x] Content Manager API client
 - [x] `WazuhIntegrationV5`, `WazuhRuleV5`, `WazuhDecoderV5`, `WazuhKVDB`, with promotion and drift handling
-- [ ] Notifications channels and Alerting monitors (replacement of integrations and active responses), if needed
+- [x] Notifications channels and Alerting monitors (replacement of integrations and active responses):
+  `OpenSearchNotificationChannel` (`active_response` type included) and `OpenSearchMonitor` (`active_response_monitor`)
 
 ### 6. Migration from 4.14
 

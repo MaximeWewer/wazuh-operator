@@ -26,7 +26,7 @@ references are supported.
 
 | Form | CRDs |
 |------|------|
-| `clusterRefs: [{name, namespace}]` (MinItems=1) | WazuhAgentGroup, WazuhRule, WazuhDecoder, WazuhFilebeat, WazuhIntegration, WazuhCDBList, WazuhActiveResponse, WazuhRole, WazuhUser, OpenSearchUser, OpenSearchRole, OpenSearchRoleMapping, OpenSearchTenant, OpenSearchActionGroup, OpenSearchAuthConfig, OpenSearchISMPolicy, OpenSearchIndexTemplate, OpenSearchComponentTemplate, OpenSearchIndex, OpenSearchSnapshotPolicy, OpenSearchSnapshotRepository, OpenSearchSnapshot, OpenSearchRestore, OpenSearchDashboardObject |
+| `clusterRefs: [{name, namespace}]` (MinItems=1) | WazuhAgentGroup, WazuhRule, WazuhDecoder, WazuhFilebeat, WazuhIntegration, WazuhCDBList, WazuhActiveResponse, WazuhRole, WazuhUser, OpenSearchUser, OpenSearchRole, OpenSearchRoleMapping, OpenSearchTenant, OpenSearchActionGroup, OpenSearchAuthConfig, OpenSearchISMPolicy, OpenSearchIndexTemplate, OpenSearchComponentTemplate, OpenSearchIndex, OpenSearchSnapshotPolicy, OpenSearchSnapshotRepository, OpenSearchSnapshot, OpenSearchRestore, OpenSearchDashboardObject, OpenSearchNotificationChannel, OpenSearchMonitor |
 | `clusterRef: {name, namespace}` | WazuhBackup, WazuhRestore, WazuhCertificate |
 
 The OpenSearch CRDs and the Server API CRDs (WazuhUser, WazuhRole, WazuhAgentGroup,
@@ -70,6 +70,9 @@ additional cluster when targeting more than one.
   - [OpenSearchComponentTemplate](#opensearchcomponenttemplate)
   - [OpenSearchISMPolicy](#opensearchismpolicy)
   - [OpenSearchSnapshotPolicy](#opensearchsnapshotpolicy)
+- [OpenSearch Alerting CRDs](#opensearch-alerting-crds)
+  - [OpenSearchNotificationChannel](#opensearchnotificationchannel)
+  - [OpenSearchMonitor](#opensearchmonitor)
 - [OpenSearch Backup CRDs](#opensearch-backup-crds)
   - [OpenSearchSnapshotRepository](#opensearchsnapshotrepository)
   - [OpenSearchSnapshot](#opensearchsnapshot)
@@ -819,7 +822,10 @@ upgrade the agents.
 
 **Certificates.** The operator creates a CA (`<name>-ca`) and the indexer, admin, dashboard
 and manager (`remoted`, `apid`) certificates. A certificate is renewed 30 days before it expires, or when its CA
-changes; the pods using it are then restarted.
+changes; the pods using it are then restarted. To sign them with your own CA, create the
+`<name>-ca` Secret with `ca.crt` and `ca.key` (an intermediate CA, PEM) before the cluster; the
+operator keeps it. `manager.agentAddresses` adds names to the agent listener certificate.
+`WazuhCertificate` applies to Wazuh 4 clusters only.
 
 **Pods.** The 5.0 indexer, manager and dashboard images must start as root: their entrypoint reads
 the credentials, then runs the service as its own user. Do not set `runAsNonRoot` on them
@@ -1811,6 +1817,87 @@ Manages snapshot/backup policies.
 | `creation`       | SnapshotCreation      | **Yes**  | -       | Creation schedule |
 | `deletion`       | SnapshotDeletion      | No       | -       | Retention policy  |
 | `notification`   | SnapshotNotification  | No       | -       | Notifications     |
+
+---
+
+## OpenSearch Alerting CRDs
+
+Channels and monitors work on Wazuh 4 and Wazuh 5 clusters (`kind: WazuhClusterV5` in
+`clusterRefs`). On Wazuh 5 they replace the manager integrations and active responses of 4.x.
+
+### OpenSearchNotificationChannel
+
+A channel of the Notifications plugin. **Short Name:** `oschannel`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `clusterRefs` | []ClusterTargetRef | required | Clusters that get the channel |
+| `channelID` | string | resource name | Channel id, the `destination_id` of monitor actions; immutable |
+| `displayName` | string | resource name | Name shown in the dashboard |
+| `description` | string | | |
+| `enabled` | bool | `true` | |
+| `type` | string | required | `slack`, `chime`, `microsoft_teams`, `mattermost`, `webhook`, `email`, `sns`, `smtp_account`, `ses_account`, `email_group` or, on Wazuh 5, `active_response` |
+| `config` | object | | The object of the type, as the Notifications API takes it |
+| `urlSecretRef` | SecretKeySelector | | Sets `config.url` from a Secret, for webhook URLs that carry a token |
+
+The indexer checks the configuration: a Slack URL outside `hooks.slack.com/services/`, for
+example, leaves the channel `Failed` with the indexer's message. Deleting the resource deletes
+the channel.
+
+```yaml
+apiVersion: resources.wazuh.com/v1
+kind: OpenSearchNotificationChannel
+metadata:
+  name: block-ip
+spec:
+  clusterRefs: [{name: lab, namespace: wazuh, kind: WazuhClusterV5}]
+  type: active_response
+  config: {type: stateless, executable: firewall-drop, location: local}
+```
+
+### OpenSearchMonitor
+
+A monitor of the Alerting plugin. **Short Name:** `osmonitor`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `clusterRefs` | []ClusterTargetRef | required | Clusters that get the monitor |
+| `monitorName` | string | resource name | Monitor name on the cluster; immutable. The operator owns the monitors of that name |
+| `monitor` | object | required | The monitor as `POST _plugins/_alerting/monitors` takes it; `name` is set to `monitorName` and `type` defaults to `monitor` |
+
+The Alerting plugin gives monitors their ids, so the operator finds a monitor by its name and
+updates it in place; another monitor of the same name is deleted. On Wazuh 5, an Active Response
+monitor has `monitor_type: active_response_monitor`, reads `wazuh-findings-v5-*`, runs at most
+every minute with an interval schedule, uses a document-level trigger and `per_alert` actions
+whose `destination_id` is an `active_response` channel:
+
+```yaml
+apiVersion: resources.wazuh.com/v1
+kind: OpenSearchMonitor
+metadata:
+  name: web-attack-ar
+spec:
+  clusterRefs: [{name: lab, namespace: wazuh, kind: WazuhClusterV5}]
+  monitor:
+    monitor_type: active_response_monitor
+    enabled: true
+    schedule: {period: {interval: 1, unit: MINUTES}}
+    inputs:
+    - doc_level_input:
+        indices: [wazuh-findings-v5-applications]
+        queries:
+        - {id: xss, name: xss, query: "wazuh.rule.title:*scripting*", tags: []}
+    triggers:
+    - document_level_trigger:
+        name: xss
+        severity: "1"
+        condition: {script: {source: "query[name=xss]", lang: painless}}
+        actions:
+        - name: block
+          destination_id: block-ip
+          message_template: {source: "{{ctx.monitor.name}}"}
+          action_execution_policy: {action_execution_scope: {per_alert: {actionable_alerts: [DEDUPED, NEW]}}}
+```
 
 ---
 
