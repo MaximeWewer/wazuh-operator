@@ -44,6 +44,31 @@ type WazuhClusterRef struct {
 	Namespace string `json:"namespace"`
 }
 
+// Kinds a ClusterTargetRef can point to.
+const (
+	ClusterKindWazuhCluster   = "WazuhCluster"
+	ClusterKindWazuhClusterV5 = "WazuhClusterV5"
+)
+
+// ClusterTargetRef references the cluster a shared CRD applies to: a WazuhCluster
+// (Wazuh 4) or a WazuhClusterV5 (Wazuh 5).
+type ClusterTargetRef struct {
+	WazuhClusterRef `json:",inline"`
+
+	// Kind of the cluster resource. Empty means WazuhCluster.
+	// +optional
+	// +kubebuilder:validation:Enum=WazuhCluster;WazuhClusterV5
+	Kind string `json:"kind,omitempty"`
+}
+
+// ClusterKind returns the kind of the referenced cluster, WazuhCluster when unset.
+func (r *ClusterTargetRef) ClusterKind() string {
+	if r.Kind == "" {
+		return ClusterKindWazuhCluster
+	}
+	return r.Kind
+}
+
 // ConfigMapReference references a ConfigMap
 type ConfigMapReference struct {
 	// Name of the ConfigMap

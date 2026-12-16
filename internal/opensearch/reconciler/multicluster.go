@@ -25,7 +25,7 @@ import (
 // PerClusterFn is invoked once per target cluster. Implementations push the
 // resource via the OpenSearch API and return the spec hash applied (or an
 // empty string when no hash is tracked) plus any error.
-type PerClusterFn func(ctx context.Context, apiClient *api.Client, ref wazuhv1.WazuhClusterRef) (specHash string, err error)
+type PerClusterFn func(ctx context.Context, apiClient *api.Client, ref wazuhv1.ClusterTargetRef) (specHash string, err error)
 
 // MultiClusterResult aggregates per-cluster outcomes.
 type MultiClusterResult struct {
@@ -43,7 +43,7 @@ type MultiClusterResult struct {
 // transient values like LastSyncTime remain stable across reconciles.
 func ReconcileMultiCluster(
 	ctx context.Context,
-	refs []wazuhv1.WazuhClusterRef,
+	refs []wazuhv1.ClusterTargetRef,
 	factory *security.OpenSearchClientFactory,
 	existing []wazuhv1.OpenSearchClusterStatus,
 	fn PerClusterFn,

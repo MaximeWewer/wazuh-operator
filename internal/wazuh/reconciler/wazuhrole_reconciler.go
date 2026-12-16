@@ -183,7 +183,7 @@ func (r *WazuhAPIRoleReconciler) reconcileForCluster(
 	log := logf.FromContext(ctx).WithValues("cluster", ref.Name, "clusterNamespace", ref.Namespace)
 
 	clusterNN := types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}
-	cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
+	cluster, err := clustertarget.Resolve(ctx, r.Client, wazuhv1.ClusterTargetRef{WazuhClusterRef: ref})
 	if err != nil {
 		if errors.IsNotFound(err) {
 			st.Phase = wazuhv1.WazuhRBACPhasePending
@@ -345,7 +345,7 @@ func (r *WazuhAPIRoleReconciler) Delete(ctx context.Context, role *wazuhv1.Wazuh
 	var cleanupErrs []string
 	for _, ref := range role.Spec.ClusterRefs {
 		st := byKey[clusterKey(ref.Name, ref.Namespace)]
-		cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
+		cluster, err := clustertarget.Resolve(ctx, r.Client, wazuhv1.ClusterTargetRef{WazuhClusterRef: ref})
 		if err != nil {
 			if errors.IsNotFound(err) {
 				// The cluster itself is gone, so the role went with it: nothing to delete.

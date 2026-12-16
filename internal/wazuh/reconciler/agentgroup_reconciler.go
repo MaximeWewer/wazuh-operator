@@ -195,7 +195,7 @@ func (r *AgentGroupReconciler) reconcileForCluster(
 	log := logf.FromContext(ctx).WithValues("cluster", ref.Name, "clusterNamespace", ref.Namespace)
 
 	clusterKeyNN := types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}
-	cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
+	cluster, err := clustertarget.Resolve(ctx, r.Client, wazuhv1.ClusterTargetRef{WazuhClusterRef: ref})
 	if err != nil {
 		if errors.IsNotFound(err) {
 			st.Phase = wazuhv1.AgentGroupPhasePending
@@ -304,7 +304,7 @@ func (r *AgentGroupReconciler) Delete(ctx context.Context, group *wazuhv1.WazuhA
 		// finalizer is kept and the delete is retried, instead of silently leaking the group.
 		if groupName != "default" {
 			clusterKeyNN := types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}
-			if cluster, err := clustertarget.Resolve(ctx, r.Client, ref); err != nil {
+			if cluster, err := clustertarget.Resolve(ctx, r.Client, wazuhv1.ClusterTargetRef{WazuhClusterRef: ref}); err != nil {
 				if errors.IsNotFound(err) {
 					// The cluster itself is gone, so the group went with it: nothing to delete.
 					log.Info("Cluster not found during delete, skipping API cleanup", "cluster", clusterKeyNN)

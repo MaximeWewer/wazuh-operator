@@ -102,7 +102,7 @@ func (r *PolicyReconciler) Reconcile(ctx context.Context, policy *wazuhv1.OpenSe
 	specHash, _ := patch.ComputeSpecHash(policy.Spec)
 
 	res := ReconcileMultiCluster(ctx, policy.Spec.ClusterRefs, r.ClientFactory, policy.Status.ClusterStatuses,
-		func(ctx context.Context, apiClient *api.Client, ref wazuhv1.WazuhClusterRef) (string, error) {
+		func(ctx context.Context, apiClient *api.Client, ref wazuhv1.ClusterTargetRef) (string, error) {
 			ismAPI := api.NewISMAPI(apiClient)
 			exists, err := ismAPI.Exists(ctx, policy.Name)
 			if err != nil {

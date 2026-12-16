@@ -98,7 +98,7 @@ func (r *ActionGroupReconciler) Reconcile(ctx context.Context, ag *wazuhv1.OpenS
 	specHash, _ := patch.ComputeSpecHash(ag.Spec)
 
 	res := ReconcileMultiCluster(ctx, ag.Spec.ClusterRefs, r.ClientFactory, ag.Status.ClusterStatuses,
-		func(ctx context.Context, apiClient *api.Client, ref wazuhv1.WazuhClusterRef) (string, error) {
+		func(ctx context.Context, apiClient *api.Client, ref wazuhv1.ClusterTargetRef) (string, error) {
 			securityAPI := api.NewSecurityAPI(apiClient)
 			existing, err := securityAPI.GetActionGroup(ctx, ag.Name)
 			if err != nil {

@@ -30,7 +30,7 @@ type OpenSearchActionGroupSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// AllowedActions are the actions or action groups to include
 	// +kubebuilder:validation:Required

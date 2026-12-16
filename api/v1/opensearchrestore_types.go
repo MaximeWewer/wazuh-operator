@@ -30,7 +30,7 @@ type OpenSearchRestoreSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// Repository is the name of the snapshot repository
 	// +kubebuilder:validation:Required

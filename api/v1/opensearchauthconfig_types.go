@@ -34,7 +34,7 @@ type OpenSearchAuthConfigSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// BasicAuth configures HTTP Basic authentication against internal users database
 	// +optional

@@ -30,7 +30,7 @@ type OpenSearchComponentTemplateSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// Template definition
 	// +kubebuilder:validation:Required

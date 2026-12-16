@@ -20,12 +20,14 @@ import (
 	"context"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
+	wazuhv1alpha1 "github.com/MaximeWewer/wazuh-operator/api/v1alpha1"
 )
 
 func TestResolve(t *testing.T) {
@@ -42,7 +44,7 @@ func TestResolve(t *testing.T) {
 		},
 	}).Build()
 
-	got, err := Resolve(context.Background(), c, wazuhv1.WazuhClusterRef{Name: "prod", Namespace: "wazuh"})
+	got, err := Resolve(context.Background(), c, wazuhv1.ClusterTargetRef{WazuhClusterRef: wazuhv1.WazuhClusterRef{Name: "prod", Namespace: "wazuh"}})
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -57,7 +59,7 @@ func TestResolve(t *testing.T) {
 		t.Errorf("HasDashboard = true for a cluster without dashboard")
 	}
 
-	_, err = Resolve(context.Background(), c, wazuhv1.WazuhClusterRef{Name: "missing", Namespace: "wazuh"})
+	_, err = Resolve(context.Background(), c, wazuhv1.ClusterTargetRef{WazuhClusterRef: wazuhv1.WazuhClusterRef{Name: "missing", Namespace: "wazuh"}})
 	if !apierrors.IsNotFound(err) {
 		t.Errorf("missing cluster: got %v, want a NotFound error", err)
 	}
@@ -79,5 +81,58 @@ func TestFromWazuhClusterDashboard(t *testing.T) {
 		if got.HasDashboard != tt.has || got.DashboardHTTPS != tt.tls {
 			t.Errorf("%s: HasDashboard=%v DashboardHTTPS=%v, want %v %v", tt.name, got.HasDashboard, got.DashboardHTTPS, tt.has, tt.tls)
 		}
+	}
+}
+
+func TestResolveDispatchesOnKind(t *testing.T) {
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{wazuhv1.AddToScheme, wazuhv1alpha1.AddToScheme, corev1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		&wazuhv1.WazuhCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "v4", Namespace: "wazuh"},
+			Spec:       wazuhv1.WazuhClusterSpec{Version: "4.14.11", Dashboard: &wazuhv1.WazuhDashboardClusterSpec{}},
+		},
+		&wazuhv1alpha1.WazuhClusterV5{
+			ObjectMeta: metav1.ObjectMeta{Name: "v5", Namespace: "wazuh"},
+			Spec:       wazuhv1alpha1.WazuhClusterV5Spec{Version: "5.0.0"},
+		},
+		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "v5-credentials", Namespace: "wazuh"},
+			Data:       map[string][]byte{"WAZUH_INDEXER_ADMIN_PASSWORD": []byte("pw")},
+		},
+	).Build()
+	ref := func(name, kind string) wazuhv1.ClusterTargetRef {
+		return wazuhv1.ClusterTargetRef{WazuhClusterRef: wazuhv1.WazuhClusterRef{Name: name, Namespace: "wazuh"}, Kind: kind}
+	}
+	ctx := context.Background()
+
+	v4, err := Resolve(ctx, c, ref("v4", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v4.Kind != wazuhv1.ClusterKindWazuhCluster || v4.IndexerURL != "" ||
+		v4.AdminUsernameRef == nil || v4.DashboardCARef == nil || len(v4.DashboardCARef.Keys) != 2 {
+		t.Errorf("v4 target %+v", v4)
+	}
+
+	v5, err := Resolve(ctx, c, ref("v5", wazuhv1.ClusterKindWazuhClusterV5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v5.Kind != wazuhv1.ClusterKindWazuhClusterV5 || v5.IndexerBaseURL() != "https://v5-indexer.wazuh.svc:9200" ||
+		v5.DashboardBaseURL() != "https://v5-dashboard.wazuh.svc:443" || !v5.HasDashboard || v5.APICredentials != nil {
+		t.Errorf("v5 target %+v", v5)
+	}
+	user, pw, err := v5.AdminCredentials(ctx, c)
+	if err != nil || user != "admin" || pw != "pw" {
+		t.Errorf("v5 credentials %q %q %v", user, pw, err)
+	}
+
+	if _, err := Resolve(ctx, c, ref("v5", "")); !apierrors.IsNotFound(err) {
+		t.Errorf("a ref without kind must not find a WazuhClusterV5, got %v", err)
 	}
 }

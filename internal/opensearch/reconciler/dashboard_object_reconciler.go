@@ -69,7 +69,7 @@ type DashboardObjectReconciler struct {
 
 	// NewAPI builds the Dashboards API client of a target cluster. Defaults to a client
 	// built from ClientFactory; tests replace it.
-	NewAPI func(ctx context.Context, ref wazuhv1.WazuhClusterRef) (DashboardObjectsAPI, error)
+	NewAPI func(ctx context.Context, ref wazuhv1.ClusterTargetRef) (DashboardObjectsAPI, error)
 }
 
 // NewDashboardObjectReconciler creates a new DashboardObjectReconciler
@@ -85,7 +85,7 @@ func (r *DashboardObjectReconciler) WithClientFactory(factory *security.OpenSear
 	return r
 }
 
-func (r *DashboardObjectReconciler) defaultAPI(ctx context.Context, ref wazuhv1.WazuhClusterRef) (DashboardObjectsAPI, error) {
+func (r *DashboardObjectReconciler) defaultAPI(ctx context.Context, ref wazuhv1.ClusterTargetRef) (DashboardObjectsAPI, error) {
 	if r.ClientFactory == nil {
 		return nil, fmt.Errorf("waiting for OpenSearch client factory")
 	}

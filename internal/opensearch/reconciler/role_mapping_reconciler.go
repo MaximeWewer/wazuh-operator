@@ -106,7 +106,7 @@ func (r *RoleMappingReconciler) Reconcile(ctx context.Context, mapping *wazuhv1.
 	roleName := mapping.ResolveRoleName()
 
 	res := ReconcileMultiCluster(ctx, mapping.Spec.ClusterRefs, r.ClientFactory, mapping.Status.ClusterStatuses,
-		func(ctx context.Context, apiClient *api.Client, ref wazuhv1.WazuhClusterRef) (string, error) {
+		func(ctx context.Context, apiClient *api.Client, ref wazuhv1.ClusterTargetRef) (string, error) {
 			securityAPI := api.NewSecurityAPI(apiClient)
 			existing, err := securityAPI.GetRoleMapping(ctx, roleName)
 			if err != nil {

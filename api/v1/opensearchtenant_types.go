@@ -30,7 +30,7 @@ type OpenSearchTenantSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// Description is a human-readable description of the tenant
 	// +optional

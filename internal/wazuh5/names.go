@@ -72,3 +72,17 @@ func SelectorLabels(cluster, component string) map[string]string {
 		constants.LabelComponent: component,
 	}
 }
+
+// IndexerAdminUser is the indexer administrator of the 5.0 images.
+const IndexerAdminUser = "admin"
+
+// IndexerURL is the in-cluster URL of the indexer REST API. The .svc form is in the
+// certificate whatever the cluster domain.
+func IndexerURL(n Names, namespace string) string {
+	return "https://" + n.Indexer() + "." + namespace + ".svc:" + strconv.Itoa(portIndexerHTTP)
+}
+
+// DashboardURL is the in-cluster URL of the dashboard.
+func DashboardURL(n Names, namespace string) string {
+	return "https://" + n.Dashboard() + "." + namespace + ".svc:" + strconv.Itoa(portDashboardService)
+}

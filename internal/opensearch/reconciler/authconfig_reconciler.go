@@ -91,8 +91,14 @@ func (r *AuthConfigReconciler) Reconcile(ctx context.Context, authConfig *wazuhv
 		if err != nil {
 			break
 		}
+		if ref.ClusterKind() != wazuhv1.ClusterKindWazuhCluster {
+			// The security configuration is pushed with securityadmin.sh from a Wazuh 4
+			// indexer pod; Wazuh 5 support comes with a later release.
+			err = fmt.Errorf("cluster %s/%s: OpenSearchAuthConfig does not support %s yet", ref.Namespace, ref.Name, ref.Kind)
+			break
+		}
 		if verr := config.NewAuthConfigBuilder(&authConfig.Spec).
-			WithWazuhVersion(r.clusterWazuhVersion(ctx, ref.Name, ref.Namespace)).
+			WithWazuhVersion(r.clusterWazuhVersion(ctx, ref)).
 			ValidateMultiAuthJWTSupported(); verr != nil {
 			err = fmt.Errorf("cluster %s/%s: %w", ref.Namespace, ref.Name, verr)
 		}
@@ -128,7 +134,7 @@ func (r *AuthConfigReconciler) Reconcile(ctx context.Context, authConfig *wazuhv
 
 		// Resolve the target cluster's Wazuh version (best effort) to route JWKS-based
 		// JWT auth to the authenticator its OpenSearch version supports.
-		cfgBuilder := config.NewAuthConfigBuilder(&authConfig.Spec).WithWazuhVersion(r.clusterWazuhVersion(ctx, ref.Name, ref.Namespace))
+		cfgBuilder := config.NewAuthConfigBuilder(&authConfig.Spec).WithWazuhVersion(r.clusterWazuhVersion(ctx, ref))
 		for k, v := range secrets {
 			cfgBuilder.WithSecret(k, v)
 		}
@@ -183,11 +189,11 @@ func (r *AuthConfigReconciler) Reconcile(ctx context.Context, authConfig *wazuhv
 // clusterWazuhVersion returns the target WazuhCluster's version, or "" if it cannot be
 // resolved. Best effort: a missing version simply makes the auth builder fall back to the
 // version-agnostic routing (JWKS via the openid authenticator).
-func (r *AuthConfigReconciler) clusterWazuhVersion(ctx context.Context, name, namespace string) string {
-	cluster, err := clustertarget.Resolve(ctx, r.Client, wazuhv1.WazuhClusterRef{Name: name, Namespace: namespace})
+func (r *AuthConfigReconciler) clusterWazuhVersion(ctx context.Context, ref wazuhv1.ClusterTargetRef) string {
+	cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
 	if err != nil {
 		logf.FromContext(ctx).V(1).Info("Could not resolve target cluster version for auth routing",
-			"cluster", name, "namespace", namespace, "err", err)
+			"cluster", ref.Name, "namespace", ref.Namespace, "err", err)
 		return ""
 	}
 	return cluster.Version

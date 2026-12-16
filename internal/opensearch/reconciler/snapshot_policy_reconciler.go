@@ -103,7 +103,7 @@ func (r *SnapshotPolicyReconciler) Reconcile(ctx context.Context, policy *wazuhv
 	specHash, _ := patch.ComputeSpecHash(policy.Spec)
 
 	res := ReconcileMultiCluster(ctx, policy.Spec.ClusterRefs, r.ClientFactory, policy.Status.ClusterStatuses,
-		func(ctx context.Context, apiClient *api.Client, ref wazuhv1.WazuhClusterRef) (string, error) {
+		func(ctx context.Context, apiClient *api.Client, ref wazuhv1.ClusterTargetRef) (string, error) {
 			snapshotAPI := api.NewSnapshotAPI(apiClient)
 			snapshotsAPI := api.NewSnapshotsAPI(apiClient)
 			if repoName != "" {
