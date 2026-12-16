@@ -66,6 +66,7 @@ import (
 	wazuhreconciler "github.com/MaximeWewer/wazuh-operator/internal/wazuh/reconciler"
 	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
 	"github.com/MaximeWewer/wazuh-operator/pkg/logging"
+	"github.com/MaximeWewer/wazuh-operator/pkg/versions"
 )
 
 const (
@@ -220,6 +221,21 @@ func (r *WazuhClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	// Handle deletion
 	if !cluster.DeletionTimestamp.IsZero() {
 		return r.handleDeletion(ctx, cluster)
+	}
+
+	// A WazuhCluster deploys Wazuh 4.x only. The CRD schema rejects any other major,
+	// but an object stored before that rule existed can still hold one: leave its
+	// workloads untouched rather than roll a 4.x deployment onto another major.
+	if !isWazuhClusterVersion(cluster.Spec.Version) {
+		msg := fmt.Sprintf("WazuhCluster deploys Wazuh %d.x only, spec.version is %q: "+
+			"set it back to a %d.x version, or deploy Wazuh 5 with the WazuhClusterV5 kind",
+			versions.WazuhClusterMajorVersion, cluster.Spec.Version, versions.WazuhClusterMajorVersion)
+		log.Info("Skipping reconciliation of an unsupported Wazuh version", "version", cluster.Spec.Version)
+		if r.Recorder != nil {
+			r.Recorder.Event(cluster, corev1.EventTypeWarning, ReasonUnsupportedVersion, msg)
+		}
+		r.persistProgressingFailure(ctx, cluster, ReasonUnsupportedVersion, msg)
+		return ctrl.Result{}, nil
 	}
 
 	// Add finalizer if not present
@@ -2631,4 +2647,16 @@ func hasIngressEnabled(cluster *wazuhv1.WazuhCluster) bool {
 func componentNotReady(s *wazuhv1.ComponentStatus) bool {
 	want := max(s.Replicas, s.DesiredReplicas)
 	return want == 0 || s.ReadyReplicas < want
+}
+
+// ReasonUnsupportedVersion is the condition and event reason of a WazuhCluster whose
+// spec.version is not a Wazuh major this kind deploys.
+const ReasonUnsupportedVersion = "UnsupportedVersion"
+
+// isWazuhClusterVersion reports whether version belongs to the Wazuh major a
+// WazuhCluster deploys. Only the major is checked: older 4.x minors that were
+// accepted before keep being reconciled.
+func isWazuhClusterVersion(version string) bool {
+	v, err := versions.ParseVersion(version)
+	return err == nil && v.Major == versions.WazuhClusterMajorVersion
 }

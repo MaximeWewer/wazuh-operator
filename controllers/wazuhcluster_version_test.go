@@ -67,3 +67,16 @@ var _ = Describe("WazuhCluster version schema", func() {
 		Expect(err.Error()).To(ContainSubstring("use the WazuhClusterV5 kind"))
 	})
 })
+
+var _ = Describe("isWazuhClusterVersion", func() {
+	DescribeTable("checks the Wazuh major only",
+		func(version string, want bool) {
+			Expect(isWazuhClusterVersion(version)).To(Equal(want))
+		},
+		Entry("4.14.11", "4.14.11", true),
+		Entry("an older 4.x minor", "4.8.0", true),
+		Entry("5.0.0", "5.0.0", false),
+		Entry("3.13.0", "3.13.0", false),
+		Entry("not a version", "latest", false),
+	)
+})
