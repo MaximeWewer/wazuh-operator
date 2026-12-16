@@ -55,16 +55,16 @@ Checked against real 5.0.0 images before the code that depends on them is writte
 
 ## Phases
 
-### 0. Guardrails
+### 0. Guardrails (#70)
 
 `version-sync` already proposes a `5.0.0` row, and the release workflow uses the highest row as
 the chart default: an unpinned `helm upgrade` would move a 4.x cluster to 5.0.0. Until this
 reaches `main`, do not merge a `version-sync` pull request that adds a 5.x row.
 
-- [ ] `version-sync` and the chart default limited to 4.x
-- [ ] `WazuhCluster.spec.version` limited to 4.x in the CRD schema, with an error naming `WazuhClusterV5`
-- [ ] Same check in the reconciler, for objects stored before the schema change
-- [ ] `wc4` short name, `wazuh4` category, "Wazuh 4.x only" descriptions
+- [x] `version-sync` and the chart default limited to 4.x
+- [x] `WazuhCluster.spec.version` limited to 4.x in the CRD schema, with an error naming `WazuhClusterV5`
+- [x] Same check in the reconciler, for objects stored before the schema change
+- [x] `wc4` short name, `wazuh4` category, "Wazuh 4.x only" descriptions
 
 ### 1. Isolate Wazuh 4 (no behaviour change)
 
