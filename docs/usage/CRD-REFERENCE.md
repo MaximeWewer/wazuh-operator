@@ -5,8 +5,9 @@ This document provides a complete reference for all Custom Resource Definitions 
 ## Wazuh versions
 
 `WazuhCluster` deploys **Wazuh 4.x only** (4.9.0 or later). Wazuh 5 is not an in-place
-upgrade of 4.x: it will be deployed through its own `WazuhClusterV5` kind, and a
-`WazuhCluster` refuses a 5.x `spec.version`.
+upgrade of 4.x: it is deployed through its own [`WazuhClusterV5`](#wazuhclusterv5) kind
+(alpha), and a `WazuhCluster` refuses a 5.x `spec.version`. A `WazuhCluster` and a
+`WazuhClusterV5` cannot share a name in the same namespace.
 
 The CRDs that only work with Wazuh 4.x are in the `wazuh4` category:
 
@@ -28,6 +29,17 @@ references are supported.
 | `clusterRefs: [{name, namespace}]` (MinItems=1) | WazuhAgentGroup, WazuhRule, WazuhDecoder, WazuhFilebeat, WazuhIntegration, WazuhCDBList, WazuhActiveResponse, WazuhRole, WazuhUser, OpenSearchUser, OpenSearchRole, OpenSearchRoleMapping, OpenSearchTenant, OpenSearchActionGroup, OpenSearchAuthConfig, OpenSearchISMPolicy, OpenSearchIndexTemplate, OpenSearchComponentTemplate, OpenSearchIndex, OpenSearchSnapshotPolicy, OpenSearchSnapshotRepository, OpenSearchSnapshot, OpenSearchRestore, OpenSearchDashboardObject |
 | `clusterRef: {name, namespace}` | WazuhBackup, WazuhRestore, WazuhCertificate |
 
+The OpenSearch CRDs accept an optional `kind` in each `clusterRefs` entry:
+`WazuhCluster` (the default) or `WazuhClusterV5`. `OpenSearchAuthConfig` does not
+support `WazuhClusterV5` yet. The other CRDs reference Wazuh 4 clusters only.
+
+```yaml
+clusterRefs:
+  - name: lab
+    namespace: wazuh
+    kind: WazuhClusterV5
+```
+
 Multi-cluster CRDs report per-target-cluster reconciliation state via
 `status.clusterStatuses[]` (each entry: `name`, `namespace`, `phase`,
 `lastSyncTime`, `lastAppliedHash`, `message`). The top-level `status.phase`
@@ -41,6 +53,7 @@ additional cluster when targeting more than one.
 ## Table of Contents
 
 - [WazuhCluster](#wazuhcluster)
+- [WazuhClusterV5](#wazuhclusterv5)
 - [OpenSearch Security CRDs](#opensearch-security-crds)
   - [OpenSearchUser](#opensearchuser)
   - [OpenSearchRole](#opensearchrole)
@@ -737,6 +750,68 @@ Configuration for exposing services via Gateway API (HTTPRoute, TCPRoute, UDPRou
 | `enabled`     | bool              | No       | `false` | Enable UDP route for syslog |
 | `syslogPort`  | int32             | No       | `514`   | UDP port for syslog         |
 | `annotations` | map[string]string | No       | -       | UDPRoute annotations        |
+
+---
+
+## WazuhClusterV5
+
+Deploys a Wazuh 5.x cluster. **Alpha:** this release deploys the indexer and the
+dashboard; the manager comes in a later release.
+
+**API Group:** `resources.wazuh.com/v1alpha1`
+**Kind:** `WazuhClusterV5`
+**Short Name:** `wc5` · **Category:** `wazuh5`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `version` | string | required | Wazuh 5.x version (supported: 5.0.0) |
+| `indexer.replicas` | int | 1 | Indexer nodes, all cluster manager eligible |
+| `indexer.storageSize` | string | `10Gi` | Data volume of each node |
+| `indexer.storageClassName` | string | | Overrides `storageClassName` |
+| `indexer.javaOpts` | string | `-Xms1g -Xmx1g` | `OPENSEARCH_JAVA_OPTS` |
+| `indexer.resources`, `image`, `service`, `nodeSelector`, `tolerations`, `affinity` | | | As for `WazuhCluster` |
+| `dashboard.enabled` | bool | true | Deploy the dashboard |
+| `dashboard.replicas` | int | 1 | Dashboard pods |
+| `dashboard.resources`, `image`, `service`, `nodeSelector`, `tolerations`, `affinity` | | | As for `WazuhCluster` |
+| `credentialsSecretName` | string | | Existing Secret with the deployment passwords (see below) |
+| `storageClassName` | string | | Storage class of every volume |
+| `imagePullSecrets` | list | | Pull secrets |
+| `monitoring.indexerExporter` | bool | false | Install the OpenSearch prometheus-exporter plugin |
+
+**Passwords.** The 5.0 images read their passwords once, when each component first starts.
+The operator generates them in the `<name>-credentials` Secret, unless
+`credentialsSecretName` names a Secret that holds all of `WAZUH_INDEXER_ADMIN_PASSWORD`,
+`WAZUH_INDEXER_KIBANASERVER_PASSWORD`, `WAZUH_INDEXER_MANAGER_PASSWORD`,
+`WAZUH_MANAGER_API_PASSWORD` and `WAZUH_MANAGER_WUI_PASSWORD`: 12 to 64 characters from
+`A-Z a-z 0-9 . , _ + : @ % ^ = ~ -`, with at least one of each class. The generated Secret
+is kept when the cluster is deleted, like the indexer volumes that hold the password hashes.
+Changing a password in the Secret does not rotate it.
+
+**Certificates.** The operator creates a CA (`<name>-ca`) and the indexer, admin and
+dashboard certificates. A certificate is renewed 30 days before it expires, or when its CA
+changes; the pods using it are then restarted.
+
+**Pods.** The 5.0 indexer and dashboard images must start as root: their entrypoint reads
+the credentials, then runs the service as its own user. Do not set `runAsNonRoot` on them
+through a policy. The indexer also runs a privileged init container that sets
+`vm.max_map_count`.
+
+**Status.** `phase` is `Progressing`, `Ready` or `Failed`; the `Ready` condition explains
+why (`NameConflict`, `CredentialsInvalid`, `UnsupportedVersion`).
+
+```yaml
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhClusterV5
+metadata:
+  name: lab
+  namespace: wazuh
+spec:
+  version: 5.0.0
+  indexer:
+    replicas: 3
+  monitoring:
+    indexerExporter: true
+```
 
 ---
 
