@@ -1015,6 +1015,124 @@ spec:
 
 ---
 
+## Wazuh 5 detection content
+
+Wazuh 5 keeps custom detection content in the indexer's Content Manager, not in files on the
+manager. The operator writes it to the draft space, then promotes draft to test and test to
+custom; the manager loads the custom space within a minute or two. Rules run in the indexer and
+produce findings only once a Security Analytics detector uses them: create detectors in the
+Wazuh dashboard.
+
+| Kind | Short name | Content |
+| --- | --- | --- |
+| `WazuhIntegrationV5` | `wint5` | Container of the content of one log source; names a `WazuhClusterV5` |
+| `WazuhDecoderV5` | `wdec5` | Decoder, as written in the dashboard YAML editor |
+| `WazuhKVDB` | `wkvdb` | Key-value database, the successor of CDB lists |
+| `WazuhRuleV5` | `wrule5` | Sigma-like rule |
+
+`WazuhIntegrationV5` is not the Wazuh 4 `WazuhIntegration` (integratord script). Decoders, KVDBs
+and rules name their integration with `integrationRef`, in the same namespace; it cannot change.
+
+| Field | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `clusterRef` | integration | | The `WazuhClusterV5` (`name`, optional `namespace`) |
+| `title` | integration, KVDB | object name | Name in the Content Manager, unique per kind in the cluster; immutable on integrations |
+| `category` | integration | `other` | Log source category |
+| `enabled` | integration, KVDB | `true` | |
+| `author`, `description`, `documentation`, `references` | integration, KVDB | `wazuh-operator` author | Metadata |
+| `root` | decoder | `false` | Entry point of every event of the custom space: exactly one per cluster as soon as it has decoders or KVDBs |
+| `decoder` | decoder | | `name` (`decoder/<name>/<version>`), `parents`, `check`, `parse\|<field>`, `normalize`, `metadata` |
+| `content` | KVDB | | The whole key-value map |
+| `rule` | rule | | `metadata.title` (unique), `detection`, `level`, `status`, `logsource`, `mitre`, `compliance`. `logsource.product` defaults to the integration title, `enabled` to `true` |
+
+The status gives `phase` (`Pending`, `Synced` once promoted to the custom space, `Failed`),
+`message`, and the `id` the Content Manager gave the resource.
+
+**Ownership.** All the content of a cluster is handled in one pass: integrations, KVDBs,
+decoders, rules, then one promotion. Promotions move a whole space: drafts left in the dashboard
+are promoted with the operator's content. A resource changed outside the operator is rewritten
+from its object within 5 minutes; a resource with the same name that already exists is taken
+over. Deleting an object deletes the resource, children before their integration.
+
+```yaml
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhIntegrationV5
+metadata:
+  name: custom-core
+  namespace: wazuh
+spec:
+  clusterRef:
+    name: wazuh5
+  category: unclassified
+---
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhDecoderV5
+metadata:
+  name: core-wazuh-message
+  namespace: wazuh
+spec:
+  integrationRef:
+    name: custom-core
+  root: true
+  decoder:
+    name: decoder/core-wazuh-message/0
+    metadata: {title: Wazuh message decoder, author: ops}
+    normalize:
+      - map:
+          - _tmp_json: parse_json($event.original)
+---
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhIntegrationV5
+metadata:
+  name: myapp
+  namespace: wazuh
+spec:
+  clusterRef:
+    name: wazuh5
+---
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhDecoderV5
+metadata:
+  name: myapp
+  namespace: wazuh
+spec:
+  integrationRef:
+    name: myapp
+  decoder:
+    name: decoder/myapp/0
+    parents: [decoder/core-wazuh-message/0]
+    metadata: {title: myapp decoder, author: ops}
+    check:
+      - event.original: starts_with(MYAPP)
+    parse|event.original:
+      - "MYAPP <user.name> <message>"
+    normalize:
+      - map:
+          - event.category: [authentication]
+---
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhRuleV5
+metadata:
+  name: myapp-login
+  namespace: wazuh
+spec:
+  integrationRef:
+    name: myapp
+  rule:
+    metadata: {title: myapp login, author: ops}
+    level: low
+    detection:
+      selection:
+        event.category: authentication
+      condition: selection
+```
+
+Wazuh 4 custom integrations (Slack, PagerDuty, scripts) and active responses are gone from the
+manager. Wazuh 5 replaces them with indexer Notifications channels and Alerting monitors on the
+`wazuh-findings-v5-*` indices; the operator does not manage them yet.
+
+---
+
 ## OpenSearch Security CRDs
 
 ### OpenSearchUser

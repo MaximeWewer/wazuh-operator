@@ -32,7 +32,7 @@ Wazuh 5.0 is not an in-place upgrade from 4.x: it is a new deployment that runs 
 | `WazuhCDBList` | `WazuhKVDB` |
 | `WazuhBackup`, `WazuhRestore` | `WazuhBackupV5`, `WazuhRestoreV5` |
 | `WazuhFilebeat` | None, Filebeat is removed |
-| `WazuhIntegration`, `WazuhActiveResponse` | To be decided, see V6 |
+| `WazuhIntegration`, `WazuhActiveResponse` | None for now, see V6; `WazuhIntegrationV5` is the Content Manager container |
 | `WazuhCertificate` | To be decided, see V8 |
 | `OpenSearch*`, `WazuhUser`, `WazuhRole`, `WazuhAgentGroup`, `WazuhAgentGroupAssignment` | Shared |
 
@@ -50,12 +50,20 @@ Checked against real 5.0.0 images before the code that depends on them is writte
 - [x] **V2** Indexer and dashboard entrypoints must start as root: they resolve the credentials, then
   `setpriv` to the service user. The 4.x `runAsNonRoot` and fixed UIDs cannot be reused
 - [x] **V3** The manager always uses the `wazuh-manager` indexer user; `INDEXER_USERNAME` is ignored
-- [ ] **V4** Content Manager API: create, update, delete and promote (draft, test, custom) are idempotent enough for a reconcile loop (phase 5)
+- [x] **V4** Content Manager API (`/_plugins/_content_manager`, admin): ids are server UUIDs, no GET,
+  documents read from the `wazuh-threatintel-*` aliases (`space.name`, `hash.sha256`). A second
+  create of a name returns 409. An identical PUT still counts as a change, so the operator compares
+  hashes first. Promotion moves a whole space; an empty one succeeds. The draft policy needs a root
+  decoder (UUID, omitted to unset) as soon as it holds decoders or KVDBs. A preview can go stale
+  right after deletes (400 "does not match the content of the spaces"): fetch it again. The manager
+  syncs the custom space about a minute after the promotion
 - [x] **V5** Server API: `security/*`, `groups`, `agents` and `cluster/{nodes,status}` unchanged; API user `wazuh`.
   Gone: `manager/*`, `rules`, `decoders`, `lists`, `active-response`, `cluster/ruleset/synchronization`,
   `cluster/analysisd/reload`, `cluster/{node}/stats`. New: `cluster/reload`, `cluster/configuration/validation`,
   `cluster/{node}/daemons/stats`, `agents/enrollment-tokens`
-- [ ] **V6** Replacement for custom integrations and active responses (phase 5). Confirmed absent: the
+- [x] **V6** Custom integrations and active responses are gone from the manager: the 5.0 migration
+  guide lists them as things to set up again, as indexer Notifications channels and Alerting
+  monitors (the manager reads requests from the `wazuh-active-responses` data stream). Confirmed absent: the
   `wazuh-manager.conf` schema only has `auth`, `cluster`, `global`, `indexer`, `logging`, `remote`,
   `task-manager`, `vulnerability-detection`, `wdb`
 - [x] **V7** A 4.14.1 agent enrolls on 1515 with the authd password, connects on 1514 and shows as
@@ -139,9 +147,9 @@ once V1, V2 and V8 are validated on 5.0 images.
 
 ### 5. Detection content
 
-- [ ] Content Manager API client
-- [ ] `WazuhRuleV5`, `WazuhDecoderV5`, `WazuhKVDB`, with promotion and drift handling
-- [ ] Integrations and active responses, according to V6
+- [x] Content Manager API client
+- [x] `WazuhIntegrationV5`, `WazuhRuleV5`, `WazuhDecoderV5`, `WazuhKVDB`, with promotion and drift handling
+- [ ] Notifications channels and Alerting monitors (replacement of integrations and active responses), if needed
 
 ### 6. Migration from 4.14
 
