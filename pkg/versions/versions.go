@@ -118,6 +118,9 @@ func WazuhToOpenSearchVersion(wazuhVersion string) (*Version, error) {
 	if err == nil {
 		return ParseVersion(info.OpenSearchVersion)
 	}
+	if info5, err5 := GetWazuh5VersionInfo(wazuhVersion); err5 == nil {
+		return ParseVersion(info5.OpenSearchVersion)
+	}
 
 	// Fallback to approximate mapping for older/unknown versions
 	wv, parseErr := ParseVersion(wazuhVersion)
@@ -144,10 +147,8 @@ func WazuhToOpenSearchVersion(wazuhVersion string) (*Version, error) {
 		// Wazuh 4.4.x-4.6.x → OpenSearch 2.6.x
 		return &Version{Major: 2, Minor: 6, Patch: 0}, nil
 	case wv.Major >= 5:
-		// Wazuh 5.x ships OpenSearch 3.x. TODO: set the exact OpenSearch version once
-		// the Wazuh 5 release is pinned - it gates JWT-JWKS routing (>= 3.3 uses the
-		// native jwt authenticator with jwks_uri; < 3.3 uses the openid authenticator).
-		// Until then this conservative 3.0.0 keeps JWKS on the openid authenticator.
+		// A 5.x release missing from the 5.x table: OpenSearch 3.x, taken as 3.0.0 so
+		// that JWKS stays on the openid authenticator (>= 3.3 has the native jwt one).
 		return &Version{Major: 3, Minor: 0, Patch: 0}, nil
 	default:
 		// Older versions → OpenSearch 1.x or earlier

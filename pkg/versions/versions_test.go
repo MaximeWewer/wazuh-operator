@@ -287,8 +287,13 @@ func TestWazuhToOpenSearchVersion(t *testing.T) {
 			wantVersion:  "2.10.0",
 		},
 		{
-			name:         "Wazuh 5.0.0 fallback",
+			name:         "Wazuh 5.0.0 from the 5.x table",
 			wazuhVersion: "5.0.0",
+			wantVersion:  "3.6.0",
+		},
+		{
+			name:         "Wazuh 5.x missing from the table",
+			wazuhVersion: "5.9.0",
 			wantVersion:  "3.0.0",
 		},
 	}

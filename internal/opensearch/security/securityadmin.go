@@ -219,6 +219,10 @@ func buildInlineInternalUsersCommand(wazuhVersion, internalUsers string) []strin
 
 // execInPod executes a command in a pod and returns stdout, stderr, and error
 func (e *SecurityAdminExecutor) execInPod(ctx context.Context, namespace, podName string, cmd []string) (string, string, error) {
+	return e.execInContainer(ctx, namespace, podName, "opensearch", cmd)
+}
+
+func (e *SecurityAdminExecutor) execInContainer(ctx context.Context, namespace, podName, container string, cmd []string) (string, string, error) {
 	req := e.clientset.CoreV1().RESTClient().
 		Post().
 		Resource("pods").
@@ -226,7 +230,7 @@ func (e *SecurityAdminExecutor) execInPod(ctx context.Context, namespace, podNam
 		Namespace(namespace).
 		SubResource("exec").
 		VersionedParams(&corev1.PodExecOptions{
-			Container: "opensearch",
+			Container: container,
 			Command:   cmd,
 			Stdout:    true,
 			Stderr:    true,
@@ -251,9 +255,13 @@ func (e *SecurityAdminExecutor) execInPod(ctx context.Context, namespace, podNam
 // whole cluster, and every indexer pod mounts the admin certificate, in simple mode
 // (<cluster>-indexer-N) as in advanced mode (<cluster>-indexer-<pool>-N).
 func (e *SecurityAdminExecutor) securityAdminPod(ctx context.Context, clusterName, namespace string) (string, error) {
+	return e.runningPod(ctx, clusterName, namespace, constants.SelectorLabels(clusterName, constants.ComponentIndexer))
+}
+
+func (e *SecurityAdminExecutor) runningPod(ctx context.Context, clusterName, namespace string, selector map[string]string) (string, error) {
 	pods := &corev1.PodList{}
 	if err := e.k8sClient.List(ctx, pods, client.InNamespace(namespace),
-		client.MatchingLabels(constants.SelectorLabels(clusterName, constants.ComponentIndexer))); err != nil {
+		client.MatchingLabels(selector)); err != nil {
 		return "", fmt.Errorf("failed to list the indexer pods of %s/%s: %w", namespace, clusterName, err)
 	}
 	var running []corev1.Pod

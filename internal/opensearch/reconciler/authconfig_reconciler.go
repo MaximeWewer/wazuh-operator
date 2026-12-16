@@ -91,12 +91,6 @@ func (r *AuthConfigReconciler) Reconcile(ctx context.Context, authConfig *wazuhv
 		if err != nil {
 			break
 		}
-		if ref.ClusterKind() != wazuhv1.ClusterKindWazuhCluster {
-			// The security configuration is pushed with securityadmin.sh from a Wazuh 4
-			// indexer pod; Wazuh 5 support comes with a later release.
-			err = fmt.Errorf("cluster %s/%s: OpenSearchAuthConfig does not support %s yet", ref.Namespace, ref.Name, ref.Kind)
-			break
-		}
 		if verr := config.NewAuthConfigBuilder(&authConfig.Spec).
 			WithWazuhVersion(r.clusterWazuhVersion(ctx, ref)).
 			ValidateMultiAuthJWTSupported(); verr != nil {
@@ -130,7 +124,10 @@ func (r *AuthConfigReconciler) Reconcile(ctx context.Context, authConfig *wazuhv
 	newStatuses := make([]wazuhv1.OpenSearchClusterStatus, 0, len(authConfig.Spec.ClusterRefs))
 	for _, ref := range authConfig.Spec.ClusterRefs {
 		st := wazuhv1.OpenSearchClusterStatus{Name: ref.Name, Namespace: ref.Namespace}
-		r.cleanupLegacyConfigMaps(ctx, ref.Name, ref.Namespace)
+		v5 := ref.ClusterKind() == wazuhv1.ClusterKindWazuhClusterV5
+		if !v5 {
+			r.cleanupLegacyConfigMaps(ctx, ref.Name, ref.Namespace)
+		}
 
 		// Resolve the target cluster's Wazuh version (best effort) to route JWKS-based
 		// JWT auth to the authenticator its OpenSearch version supports.
@@ -141,7 +138,11 @@ func (r *AuthConfigReconciler) Reconcile(ctx context.Context, authConfig *wazuhv
 		securityConfigYML := cfgBuilder.BuildSecurityConfig()
 
 		if r.SecurityAdminExecutor != nil {
-			if err := r.SecurityAdminExecutor.ApplySecurityConfig(ctx, ref.Name, ref.Namespace, securityConfigYML); err != nil {
+			apply := r.SecurityAdminExecutor.ApplySecurityConfig
+			if v5 {
+				apply = r.SecurityAdminExecutor.ApplySecurityConfigV5
+			}
+			if err := apply(ctx, ref.Name, ref.Namespace, securityConfigYML); err != nil {
 				log.Error(err, "Failed to apply security config via securityadmin.sh on cluster",
 					"cluster", ref.Name, "clusterNamespace", ref.Namespace)
 				st.Phase = wazuhv1.OpenSearchResourcePhasePending
