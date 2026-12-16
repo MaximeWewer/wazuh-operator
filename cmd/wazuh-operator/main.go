@@ -60,6 +60,7 @@ import (
 	networkingreconciler "github.com/MaximeWewer/wazuh-operator/internal/networking/reconciler"
 	opensearchreconciler "github.com/MaximeWewer/wazuh-operator/internal/opensearch/reconciler"
 	"github.com/MaximeWewer/wazuh-operator/internal/opensearch/security"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/podexec"
 	"github.com/MaximeWewer/wazuh-operator/internal/telemetry"
 	"github.com/MaximeWewer/wazuh-operator/internal/wazuh/drain"
 	wazuhreconciler "github.com/MaximeWewer/wazuh-operator/internal/wazuh/reconciler"
@@ -375,6 +376,10 @@ func main() {
 		},
 		"WazuhRestoreV5": &controllers.WazuhRestoreV5Reconciler{
 			Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Recorder: mgr.GetEventRecorderFor("wazuhrestorev5-controller"),
+		},
+		"WazuhMigration": &controllers.WazuhMigrationReconciler{
+			Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Recorder: mgr.GetEventRecorderFor("wazuhmigration-controller"),
+			Exec: &podexec.SPDY{Config: mgr.GetConfig(), Clientset: k8sClientset},
 		},
 		"WazuhContentV5": &controllers.WazuhContentV5Reconciler{
 			Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Recorder: mgr.GetEventRecorderFor("wazuhcontentv5-controller"),

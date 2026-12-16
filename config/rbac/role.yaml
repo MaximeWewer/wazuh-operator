@@ -30,8 +30,18 @@ rules:
   - ""
   resources:
   - persistentvolumeclaims
+  verbs:
+  - delete
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
+  - ""
+  resources:
   - pods
   verbs:
+  - create
   - delete
   - get
   - list
@@ -229,6 +239,7 @@ rules:
   - wazuhintegrations/finalizers
   - wazuhintegrationsv5/finalizers
   - wazuhkvdbs/finalizers
+  - wazuhmigrations/finalizers
   - wazuhrestores/finalizers
   - wazuhroles/finalizers
   - wazuhrules/finalizers
@@ -270,6 +281,7 @@ rules:
   - wazuhintegrations/status
   - wazuhintegrationsv5/status
   - wazuhkvdbs/status
+  - wazuhmigrations/status
   - wazuhrestores/status
   - wazuhrestoresv5/status
   - wazuhroles/status
@@ -288,6 +300,7 @@ rules:
   - wazuhenrollmenttokens
   - wazuhintegrationsv5
   - wazuhkvdbs
+  - wazuhmigrations
   - wazuhrestoresv5
   - wazuhrulesv5
   verbs:

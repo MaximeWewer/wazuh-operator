@@ -33,6 +33,7 @@ rules:
   resources:
   - pods
   verbs:
+  - create
   - delete
   - get
   - list
@@ -195,6 +196,7 @@ rules:
   - wazuhenrollmenttokens
   - wazuhbackupsv5
   - wazuhrestoresv5
+  - wazuhmigrations
   - wazuhintegrationsv5
   - wazuhdecodersv5
   - wazuhrulesv5
@@ -243,6 +245,7 @@ rules:
   - wazuhenrollmenttokens/finalizers
   - wazuhbackupsv5/finalizers
   - wazuhrestoresv5/finalizers
+  - wazuhmigrations/finalizers
   - wazuhintegrationsv5/finalizers
   - wazuhdecodersv5/finalizers
   - wazuhrulesv5/finalizers
@@ -285,6 +288,7 @@ rules:
   - wazuhenrollmenttokens/status
   - wazuhbackupsv5/status
   - wazuhrestoresv5/status
+  - wazuhmigrations/status
   - wazuhintegrationsv5/status
   - wazuhdecodersv5/status
   - wazuhrulesv5/status
