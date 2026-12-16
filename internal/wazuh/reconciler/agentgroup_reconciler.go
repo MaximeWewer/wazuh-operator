@@ -39,12 +39,11 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
-	"github.com/MaximeWewer/wazuh-operator/internal/adapters"
 	"github.com/MaximeWewer/wazuh-operator/internal/metrics"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/clustertarget"
 	"github.com/MaximeWewer/wazuh-operator/internal/telemetry"
 	"github.com/MaximeWewer/wazuh-operator/internal/utils"
 	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
-	"github.com/MaximeWewer/wazuh-operator/pkg/dns"
 )
 
 const (
@@ -195,9 +194,9 @@ func (r *AgentGroupReconciler) reconcileForCluster(
 ) error {
 	log := logf.FromContext(ctx).WithValues("cluster", ref.Name, "clusterNamespace", ref.Namespace)
 
-	cluster := &wazuhv1.WazuhCluster{}
 	clusterKeyNN := types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}
-	if err := r.Get(ctx, clusterKeyNN, cluster); err != nil {
+	cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
+	if err != nil {
 		if errors.IsNotFound(err) {
 			st.Phase = wazuhv1.AgentGroupPhasePending
 			st.Message = fmt.Sprintf("WazuhCluster %s not found", clusterKeyNN)
@@ -211,7 +210,7 @@ func (r *AgentGroupReconciler) reconcileForCluster(
 		return err
 	}
 
-	apiClient, err := r.buildAPIClient(ctx, cluster)
+	apiClient, err := buildWazuhAPIClient(ctx, r.Client, cluster)
 	if err != nil {
 		st.Phase = wazuhv1.AgentGroupPhasePending
 		st.Message = fmt.Sprintf("Wazuh API unavailable: %v", err)
@@ -304,16 +303,15 @@ func (r *AgentGroupReconciler) Delete(ctx context.Context, group *wazuhv1.WazuhA
 		// Delete the group via the Manager API. Failures are propagated (see below) so the
 		// finalizer is kept and the delete is retried, instead of silently leaking the group.
 		if groupName != "default" {
-			cluster := &wazuhv1.WazuhCluster{}
 			clusterKeyNN := types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}
-			if err := r.Get(ctx, clusterKeyNN, cluster); err != nil {
+			if cluster, err := clustertarget.Resolve(ctx, r.Client, ref); err != nil {
 				if errors.IsNotFound(err) {
 					// The cluster itself is gone, so the group went with it: nothing to delete.
 					log.Info("Cluster not found during delete, skipping API cleanup", "cluster", clusterKeyNN)
 				} else {
 					cleanupErrs = append(cleanupErrs, fmt.Sprintf("%s: get cluster: %v", clusterKeyNN, err))
 				}
-			} else if apiClient, err := r.buildAPIClient(ctx, cluster); err != nil {
+			} else if apiClient, err := buildWazuhAPIClient(ctx, r.Client, cluster); err != nil {
 				// API temporarily unavailable: retry rather than leak the group.
 				cleanupErrs = append(cleanupErrs, fmt.Sprintf("%s: build API client: %v", clusterKeyNN, err))
 			} else if err := apiClient.DeleteGroup(ctx, groupName); err != nil {
@@ -349,58 +347,6 @@ func (r *AgentGroupReconciler) Delete(ctx context.Context, group *wazuhv1.WazuhA
 			fmt.Sprintf("Agent group %s deleted on all target clusters", groupName))
 	}
 	return nil
-}
-
-// buildAPIClient creates a Wazuh API client for the given cluster
-func (r *AgentGroupReconciler) buildAPIClient(ctx context.Context, cluster *wazuhv1.WazuhCluster) (*adapters.WazuhAPIAdapter, error) {
-	masterServiceName := cluster.Name + "-manager-master"
-	baseURL := fmt.Sprintf("https://%s:%d",
-		dns.ServiceFQDN(masterServiceName, cluster.Namespace), constants.PortManagerAPI)
-
-	username, password, err := r.getWazuhAPICredentials(ctx, cluster)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get Wazuh API credentials: %w", err)
-	}
-
-	return adapters.SharedWazuhAPIAdapter(adapters.WazuhAPIConfig{
-		BaseURL:  baseURL,
-		Username: username,
-		Password: password,
-		Insecure: true,
-	}), nil
-}
-
-// getWazuhAPICredentials retrieves the Wazuh API credentials from the cluster
-func (r *AgentGroupReconciler) getWazuhAPICredentials(ctx context.Context, cluster *wazuhv1.WazuhCluster) (string, string, error) {
-	if cluster.Spec.Manager != nil && cluster.Spec.Manager.APICredentials != nil {
-		secretName := cluster.Spec.Manager.APICredentials.GetSecretName()
-		if secretName != "" {
-			secret := &corev1.Secret{}
-			if err := r.Get(ctx, types.NamespacedName{Name: secretName, Namespace: cluster.Namespace}, secret); err != nil {
-				return "", "", fmt.Errorf("failed to get API credentials secret: %w", err)
-			}
-			usernameKey := cluster.Spec.Manager.APICredentials.UsernameKey
-			if usernameKey == "" {
-				usernameKey = "username"
-			}
-			passwordKey := cluster.Spec.Manager.APICredentials.PasswordKey
-			if passwordKey == "" {
-				passwordKey = "password"
-			}
-			return string(secret.Data[usernameKey]), string(secret.Data[passwordKey]), nil
-		}
-	}
-
-	defaultSecretName := constants.APICredentialsName(cluster.Name)
-	secret := &corev1.Secret{}
-	if err := r.Get(ctx, types.NamespacedName{Name: defaultSecretName, Namespace: cluster.Namespace}, secret); err != nil {
-		if errors.IsNotFound(err) {
-			return constants.DefaultWazuhAPIUsername, "wazuh", nil
-		}
-		return "", "", fmt.Errorf("failed to get default API credentials secret: %w", err)
-	}
-
-	return string(secret.Data[constants.SecretKeyAPIUsername]), string(secret.Data[constants.SecretKeyAPIPassword]), nil
 }
 
 // setCondition sets a status condition on the agent group.
