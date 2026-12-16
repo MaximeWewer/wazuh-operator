@@ -132,7 +132,9 @@ once V1, V2 and V8 are validated on 5.0 images.
 - [x] Indexer scale-down one node at a time (allocation filter, voting exclusion, no last copy on the
   node) and a readiness probe on cluster health
 - [x] Worker drain on scale-down (V9)
-- [ ] Autoscaling, log rotation, agent purge, metrics
+- [x] Agent purge (CronJob, API verified against the CA), metrics (replicas, agents, API)
+- [x] Log rotation: built into 5.0 (`modulesd`), no CronJob
+- [ ] Autoscaling
 - [ ] `WazuhBackupV5`, `WazuhRestoreV5`
 
 ### 5. Detection content

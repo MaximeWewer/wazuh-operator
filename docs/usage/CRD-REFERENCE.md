@@ -780,6 +780,7 @@ Deploys a Wazuh 5.x cluster: indexer, manager (master and workers) and dashboard
 | `manager.agentsDisconnectionTime` | string | `15m` | Disconnect agents without keepalive after this time |
 | `manager.logFormat` | string | `plain` | `plain`, `json` or `plain,json` |
 | `manager.agentAddresses` | list | | Extra names or IPs agents reach the manager on (load balancer, DNS); added to the agent listener certificate |
+| `manager.agentPurge` | object | | Deletes stale agents on a schedule: `enabled`, `schedule` (`0 3 * * *`), `disconnectedDays` (30), `statuses` (`disconnected`), `dryRun` |
 | `manager.agentsService`, `manager.apiService` | ServiceSpec | | Type, annotations, load balancer IP |
 | `dashboard.enabled` | bool | true | Deploy the dashboard |
 | `dashboard.replicas` | int | 1 | Dashboard pods |
@@ -832,6 +833,19 @@ it, and lifts both exclusions once its pod is gone. `status.indexer.removingNode
 `status.indexer.message` show the progress. Indices whose replicas cannot fit on the remaining
 nodes stay yellow; lower their `number_of_replicas` first. An indexer pod is ready only when
 its node sees an elected cluster manager.
+
+**Agent purge.** A CronJob `<name>-agent-purge` calls `DELETE /agents` on the Server API
+with the CA of the cluster, as a non-root user with only the CA certificate mounted. With
+`dryRun` it lists the agents it would delete.
+
+**Logs.** The manager rotates, compresses and expires its own logs (`modulesd`), and 5.0 sends
+alerts and archives to the indexer instead of files: the 4.x log rotation CronJob has no
+equivalent here.
+
+**Metrics.** The operator exports the replicas of each component, the cluster status, the
+agent counts and whether the Server API answers, under the same names as for 4.x clusters
+(`wazuh_operator_cluster_ready_replicas`, `wazuh_operator_wazuh_agents_connected`, ...). The
+agent counts refresh every 5 minutes.
 
 **Scaling down the workers.** The operator removes one worker at a time, from the highest
 ordinal, once it holds no queued event (remoted input queue, analysisd router and indexer
