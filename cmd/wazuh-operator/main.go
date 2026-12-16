@@ -376,6 +376,9 @@ func main() {
 		"WazuhRestoreV5": &controllers.WazuhRestoreV5Reconciler{
 			Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Recorder: mgr.GetEventRecorderFor("wazuhrestorev5-controller"),
 		},
+		"WazuhContentV5": &controllers.WazuhContentV5Reconciler{
+			Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Recorder: mgr.GetEventRecorderFor("wazuhcontentv5-controller"),
+		},
 	} {
 		if err := rec.SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", name)

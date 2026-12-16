@@ -223,12 +223,16 @@ rules:
   - wazuhclusters/finalizers
   - wazuhclusterv5s/finalizers
   - wazuhdecoders/finalizers
+  - wazuhdecoderv5s/finalizers
   - wazuhenrollmenttokens/finalizers
   - wazuhfilebeats/finalizers
   - wazuhintegrations/finalizers
+  - wazuhintegrationv5s/finalizers
+  - wazuhkvdbs/finalizers
   - wazuhrestores/finalizers
   - wazuhroles/finalizers
   - wazuhrules/finalizers
+  - wazuhrulev5s/finalizers
   - wazuhusers/finalizers
   verbs:
   - update
@@ -260,13 +264,17 @@ rules:
   - wazuhclusters/status
   - wazuhclusterv5s/status
   - wazuhdecoders/status
+  - wazuhdecoderv5s/status
   - wazuhenrollmenttokens/status
   - wazuhfilebeats/status
   - wazuhintegrations/status
+  - wazuhintegrationv5s/status
+  - wazuhkvdbs/status
   - wazuhrestores/status
   - wazuhrestorev5s/status
   - wazuhroles/status
   - wazuhrules/status
+  - wazuhrulev5s/status
   - wazuhusers/status
   verbs:
   - get
@@ -276,8 +284,12 @@ rules:
   - resources.wazuh.com
   resources:
   - wazuhbackupv5s
+  - wazuhdecoderv5s
   - wazuhenrollmenttokens
+  - wazuhintegrationv5s
+  - wazuhkvdbs
   - wazuhrestorev5s
+  - wazuhrulev5s
   verbs:
   - get
   - list
