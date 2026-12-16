@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
@@ -98,6 +99,12 @@ type IndexerV5Spec struct {
 	// +optional
 	// +kubebuilder:default="-Xms1g -Xmx1g"
 	JavaOpts string `json:"javaOpts,omitempty"`
+
+	// Setup customizes the Wazuh index templates and replaces default ISM
+	// policies, through the setup.yml of the indexer Setup module. A change
+	// restarts the indexer nodes one at a time.
+	// +optional
+	Setup *IndexerSetupV5 `json:"setup,omitempty"`
 
 	// Service settings of the indexer client Service.
 	// +optional
@@ -250,6 +257,23 @@ type ManagerNodeV5Spec struct {
 
 	// +optional
 	Affinity *corev1.Affinity `json:"affinity,omitempty"`
+}
+
+// IndexerSetupV5 is the setup.yml of the indexer Setup module.
+type IndexerSetupV5 struct {
+	// Settings are setup.yml keys and their values, such as
+	// templates.streams.events.settings.index.number_of_shards: 3. The
+	// supported settings are index.number_of_shards, number_of_replicas,
+	// auto_expand_replicas, refresh_interval, codec and translog.durability.
+	// They apply to indices created afterwards.
+	// +optional
+	Settings map[string]apiextensionsv1.JSON `json:"settings,omitempty"`
+
+	// Policies replace default ISM policies: the key is the policy id, the
+	// value the policy as in its <id>.json file. Raise last_updated_time with
+	// every change, or the indexer keeps the version it has.
+	// +optional
+	Policies map[string]apiextensionsv1.JSON `json:"policies,omitempty"`
 }
 
 // ManagerWorkersV5Spec configures the worker nodes.

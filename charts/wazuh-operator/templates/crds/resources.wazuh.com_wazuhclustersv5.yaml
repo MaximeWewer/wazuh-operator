@@ -2278,6 +2278,31 @@ spec:
                         - LoadBalancer
                         type: string
                     type: object
+                  setup:
+                    description: |-
+                      Setup customizes the Wazuh index templates and replaces default ISM
+                      policies, through the setup.yml of the indexer Setup module. A change
+                      restarts the indexer nodes one at a time.
+                    properties:
+                      policies:
+                        additionalProperties:
+                          x-kubernetes-preserve-unknown-fields: true
+                        description: |-
+                          Policies replace default ISM policies: the key is the policy id, the
+                          value the policy as in its <id>.json file. Raise last_updated_time with
+                          every change, or the indexer keeps the version it has.
+                        type: object
+                      settings:
+                        additionalProperties:
+                          x-kubernetes-preserve-unknown-fields: true
+                        description: |-
+                          Settings are setup.yml keys and their values, such as
+                          templates.streams.events.settings.index.number_of_shards: 3. The
+                          supported settings are index.number_of_shards, number_of_replicas,
+                          auto_expand_replicas, refresh_interval, codec and translog.durability.
+                          They apply to indices created afterwards.
+                        type: object
+                    type: object
                   storageClassName:
                     description: StorageClassName overrides spec.storageClassName
                       for the indexer volumes.

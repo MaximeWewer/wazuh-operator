@@ -343,8 +343,12 @@ func (r *WazuhClusterV5Reconciler) reconcileObjects(ctx context.Context, c *wazu
 		exporterURL = fmt.Sprintf("https://github.com/opensearch-project/opensearch-prometheus-exporter/releases/download/%[1]s/prometheus-exporter-%[1]s.zip",
 			info.PrometheusExporterPluginVersion)
 	}
+	setup, err := r.applyIndexerSetup(ctx, c)
+	if err != nil {
+		return err
+	}
 	sts := wazuh5.BuildIndexerStatefulSet(wazuh5.IndexerParams{
-		Cluster: c, CertHash: patch.ComputeSecretHash(indexerCerts), ExporterURL: exporterURL,
+		Cluster: c, CertHash: patch.ComputeSecretHash(indexerCerts), ExporterURL: exporterURL, Setup: setup,
 	})
 	if err := r.scaleIndexerSafely(ctx, c, sts); err != nil {
 		return err
@@ -819,4 +823,25 @@ func (r *WazuhClusterV5Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 			})).
 		Named("wazuhclusterv5").
 		Complete(r)
+}
+
+// applyIndexerSetup writes the setup.yml ConfigMap, or removes it when the
+// cluster no longer customizes the Setup module.
+func (r *WazuhClusterV5Reconciler) applyIndexerSetup(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5) (*corev1.ConfigMap, error) {
+	cm, err := wazuh5.BuildIndexerSetupConfigMap(c)
+	if err != nil {
+		return nil, err
+	}
+	if cm == nil {
+		stale := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: wazuh5.IndexerSetupConfigMapName(c.Name), Namespace: c.Namespace}}
+		return nil, client.IgnoreNotFound(r.Delete(ctx, stale))
+	}
+	current := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: cm.Name, Namespace: cm.Namespace}}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, current, func() error {
+		current.Labels, current.Data = cm.Labels, cm.Data
+		return controllerutil.SetControllerReference(c, current, r.Scheme)
+	}); err != nil {
+		return nil, fmt.Errorf("configmap %s: %w", cm.Name, err)
+	}
+	return cm, nil
 }

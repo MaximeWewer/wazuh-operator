@@ -65,6 +65,8 @@ type IndexerParams struct {
 	CertHash string
 	// ExporterURL is the prometheus-exporter plugin download URL; empty disables it.
 	ExporterURL string
+	// Setup is the setup.yml ConfigMap from BuildIndexerSetupConfigMap; nil keeps the shipped file.
+	Setup *corev1.ConfigMap
 }
 
 // IndexerImage returns the indexer image of the cluster.
@@ -177,6 +179,14 @@ func BuildIndexerStatefulSet(p IndexerParams) *appsv1.StatefulSet {
 		mounts = append(mounts, corev1.VolumeMount{Name: volCerts, MountPath: indexerCertsPath + "/" + f, SubPath: f, ReadOnly: true})
 	}
 
+	annotations := map[string]string{AnnotationCertHash: p.CertHash}
+	if p.Setup != nil {
+		volume, setupMounts, hash := indexerSetupMounts(p.Setup)
+		volumes = append(volumes, volume)
+		mounts = append(mounts, setupMounts...)
+		annotations[AnnotationSetupHash] = hash
+	}
+
 	if p.ExporterURL != "" {
 		volumes = append(volumes, corev1.Volume{Name: volPlugins, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
 		initContainers = append(initContainers, corev1.Container{
@@ -221,7 +231,7 @@ func BuildIndexerStatefulSet(p IndexerParams) *appsv1.StatefulSet {
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels:      Labels(c.Name, ComponentIndexer, c.Spec.Version),
-					Annotations: map[string]string{AnnotationCertHash: p.CertHash},
+					Annotations: annotations,
 				},
 				Spec: corev1.PodSpec{
 					// No workload in the pod talks to the Kubernetes API. The containers
