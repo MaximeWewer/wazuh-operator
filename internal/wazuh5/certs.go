@@ -22,6 +22,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"maps"
+	"net"
 	"time"
 
 	certcommon "github.com/MaximeWewer/wazuh-operator/internal/certificates/common"
@@ -39,6 +40,10 @@ const (
 	KeyAdminKey     = "admin-key.pem"
 	KeyDashCert     = "dashboard.pem"
 	KeyDashKey      = "dashboard-key.pem"
+	KeyRemotedCert  = "remoted.pem"
+	KeyRemotedKey   = "remoted-key.pem"
+	KeyAPICert      = "apid.pem"
+	KeyAPIKey       = "apid-key.pem"
 	renewBefore     = 30 * 24 * time.Hour
 	caCommonNameFmt = "%s-wazuh5-ca"
 )
@@ -96,6 +101,55 @@ func IndexerCertData(ca *certcommon.CAResult, n Names, namespace string, data ma
 			return nil, false, fmt.Errorf("generate admin certificate: %w", err)
 		}
 		out[KeyAdminCert], out[KeyAdminKey], changed = c.CertificatePEM, c.PrivateKeyPEM, true
+	}
+	return out, changed, nil
+}
+
+// serviceNames returns the in-cluster names of a Service.
+func serviceNames(svc, namespace string) []string {
+	return []string{svc, svc + "." + namespace, svc + "." + namespace + ".svc", svc + "." + namespace + ".svc.cluster.local"}
+}
+
+// loopbackNames are in both manager certificates: the manager reaches itself on them.
+var loopbackNames = []string{"localhost"}
+
+// ManagerRemotedDNSNames are the names agents reach the manager on: the agent and
+// enrollment Services, and each node through the cluster Service.
+func ManagerRemotedDNSNames(n Names, namespace string) []string {
+	dns := append(serviceNames(n.ManagerAgents(), namespace), serviceNames(n.ManagerEnrollment(), namespace)...)
+	dns = append(dns,
+		"*."+n.ManagerCluster()+"."+namespace+".svc", "*."+n.ManagerCluster()+"."+namespace+".svc.cluster.local")
+	return append(dns, loopbackNames...)
+}
+
+// ManagerAPIDNSNames are the names the Server API is reached on.
+func ManagerAPIDNSNames(n Names, namespace string) []string {
+	return append(serviceNames(n.ManagerAPI(), namespace), loopbackNames...)
+}
+
+// ManagerCertData returns the manager Secret data: the remoted (agents) and apid
+// (Server API) server pairs and the CA certificate. Both carry 127.0.0.1 and ::1.
+func ManagerCertData(ca *certcommon.CAResult, n Names, namespace string, data map[string][]byte) (map[string][]byte, bool, error) {
+	out := copyData(data)
+	changed := setIfDifferent(out, KeyRootCA, ca.CertificatePEM)
+	for _, pair := range []struct {
+		cn, cert, key string
+		dns           []string
+	}{
+		{"wazuh-manager-remoted", KeyRemotedCert, KeyRemotedKey, ManagerRemotedDNSNames(n, namespace)},
+		{"wazuh-manager-apid", KeyAPICert, KeyAPIKey, ManagerAPIDNSNames(n, namespace)},
+	} {
+		if !leafNeedsRenewal(out[pair.cert], out[pair.key], ca, pair.dns, x509.ExtKeyUsageServerAuth) {
+			continue
+		}
+		cfg := opensearchcerts.DefaultNodeCertConfig(pair.cn)
+		cfg.DNSNames = pair.dns
+		cfg.IPAddresses = []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback}
+		c, err := opensearchcerts.GenerateNodeCert(cfg, ca)
+		if err != nil {
+			return nil, false, fmt.Errorf("generate %s certificate: %w", pair.cn, err)
+		}
+		out[pair.cert], out[pair.key], changed = c.CertificatePEM, c.PrivateKeyPEM, true
 	}
 	return out, changed, nil
 }

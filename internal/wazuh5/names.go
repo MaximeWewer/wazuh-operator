@@ -49,6 +49,24 @@ func (n Names) Credentials() string { return n.Cluster + "-credentials" }
 // ManagerAPI is the Service name the dashboard reaches the Server API through.
 func (n Names) ManagerAPI() string { return n.Cluster + "-manager-api" }
 
+func (n Names) ManagerMaster() string      { return n.Cluster + "-manager-master" }
+func (n Names) ManagerWorker() string      { return n.Cluster + "-manager-worker" }
+func (n Names) ManagerCluster() string     { return n.Cluster + "-manager-cluster" }
+func (n Names) ManagerAgents() string      { return n.Cluster + "-manager-agents" }
+func (n Names) ManagerEnrollment() string  { return n.Cluster + "-manager-enrollment" }
+func (n Names) ManagerCerts() string       { return n.Cluster + "-manager-certs" }
+func (n Names) ManagerCredentials() string { return n.Cluster + "-manager-credentials" }
+func (n Names) ManagerConfig() string      { return n.Cluster + "-manager-config" }
+func (n Names) ManagerClusterKey() string  { return n.Cluster + "-manager-cluster-key" }
+
+// ManagerEnrollmentPassword holds the password agents enroll with.
+func (n Names) ManagerEnrollmentPassword() string { return n.Cluster + "-manager-enrollment" }
+
+// ManagerMasterHost is the DNS name of the master node, which workers join.
+func (n Names) ManagerMasterHost(namespace string) string {
+	return n.ManagerMaster() + "-0." + n.ManagerCluster() + "." + namespace + ".svc"
+}
+
 // IndexerPodHost is the DNS name a node publishes, which its certificate must carry.
 func (n Names) IndexerPodHost(ordinal int, namespace string) string {
 	return n.Indexer() + "-" + strconv.Itoa(ordinal) + "." + n.IndexerHeadless() + "." + namespace + ".svc.cluster.local"

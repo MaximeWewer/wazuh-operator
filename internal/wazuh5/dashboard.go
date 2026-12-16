@@ -37,7 +37,6 @@ const (
 	// and the Service maps 443 to it.
 	portDashboard        = 5601
 	portDashboardService = 443
-	portManagerAPI       = 55000
 )
 
 // DashboardImage returns the dashboard image of the cluster.

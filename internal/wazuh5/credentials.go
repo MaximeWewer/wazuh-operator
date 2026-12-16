@@ -18,6 +18,7 @@ package wazuh5
 
 import (
 	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"math/big"
@@ -152,4 +153,14 @@ func CredentialsFile(passwords map[string][]byte, keys []string) ([]byte, error)
 		fmt.Fprintf(&b, "%s=%s\n", k, v)
 	}
 	return []byte(b.String()), nil
+}
+
+// GenerateClusterKey returns the key the manager nodes share: 32 hexadecimal
+// characters, as the 5.0 entrypoint generates.
+func GenerateClusterKey() (string, error) {
+	b := make([]byte, clusterKeyLength/2)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }
