@@ -94,6 +94,43 @@ var goldenScenarios = []goldenScenario{
 			Dashboard: &wazuhv1.WazuhDashboardClusterSpec{Replicas: 1},
 		},
 	},
+	{
+		// The main optional features, so that reorganizing them shows up here too.
+		name: "features",
+		spec: wazuhv1.WazuhClusterSpec{
+			Version: "4.14.11",
+			Manager: &wazuhv1.WazuhManagerClusterSpec{
+				Workers: wazuhv1.WazuhWorkerSpec{
+					Replicas: int32Ptr(2),
+					HPA:      &wazuhv1.HPASpec{Enabled: true, MinReplicas: int32Ptr(2), MaxReplicas: 4},
+				},
+				LogRotation:         &wazuhv1.LogRotationSpec{Enabled: true},
+				AgentPurge:          &wazuhv1.AgentPurgeSpec{Enabled: true},
+				PodDisruptionBudget: &wazuhv1.PodDisruptionBudgetSpec{Enabled: true, MaxUnavailable: int32Ptr(1)},
+				NetworkPolicy:       &wazuhv1.NetworkPolicySpec{Enabled: true},
+			},
+			Indexer: &wazuhv1.WazuhIndexerClusterSpec{
+				NodePools: []wazuhv1.IndexerNodePoolSpec{
+					{Name: "masters", Replicas: 3, Roles: []wazuhv1.IndexerNodeRole{wazuhv1.IndexerNodeRoleClusterManager}},
+					{Name: "data", Replicas: 2, Roles: []wazuhv1.IndexerNodeRole{wazuhv1.IndexerNodeRoleData, wazuhv1.IndexerNodeRoleIngest}},
+				},
+				NetworkPolicy: &wazuhv1.NetworkPolicySpec{Enabled: true},
+			},
+			Dashboard: &wazuhv1.WazuhDashboardClusterSpec{
+				Replicas:      1,
+				NetworkPolicy: &wazuhv1.NetworkPolicySpec{Enabled: true},
+				Ingress: &wazuhv1.IngressSpec{
+					Enabled: true,
+					Hosts:   []wazuhv1.IngressHost{{Host: "wazuh.example.com"}},
+				},
+			},
+			Monitoring: &wazuhv1.MonitoringConfig{
+				Enabled:         true,
+				WazuhExporter:   &wazuhv1.WazuhExporterConfig{Enabled: true},
+				IndexerExporter: &wazuhv1.IndexerExporterConfig{Enabled: true},
+			},
+		},
+	},
 }
 
 var _ = Describe("WazuhCluster golden output", func() {
