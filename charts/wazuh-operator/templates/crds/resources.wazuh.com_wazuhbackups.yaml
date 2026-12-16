@@ -320,10 +320,10 @@ spec:
                     - uri
                     type: object
                   prefix:
-                    default: '{{ .ClusterName }}/{{ .Namespace }}'
+                    default: '{{`{{`}} .ClusterName {{`}}`}}/{{`{{`}} .Namespace {{`}}`}}'
                     description: |-
                       Prefix is the path prefix within the bucket
-                      Supports Go templates: {{ .ClusterName }}, {{ .Namespace }}, {{ .Date }}
+                      Supports Go templates: {{`{{`}} .ClusterName {{`}}`}}, {{`{{`}} .Namespace {{`}}`}}, {{`{{`}} .Date {{`}}`}}
                     type: string
                   region:
                     description: Region is the AWS region (S3 only)

@@ -22,6 +22,9 @@ help: ## Display this help.
 
 CRD_TEMPLATES_DIR := charts/wazuh-operator/templates/crds
 CRD_RAW_DIR := config/crd/bases
+# Helm renders templates/crds: print the Go template braces of the CRDs (defaults and
+# descriptions such as '{{ .ClusterName }}') as text instead of evaluating them.
+CRD_HELM_ESCAPE := sed -e 's/{{/\x01/g' -e 's/}}/\x02/g' -e 's/\x01/{{`{{`}}/g' -e 's/\x02/{{`}}`}}/g'
 
 .PHONY: manifests
 manifests: controller-gen ## Generate raw CRDs (config/crd/bases) and wrap them with the Helm conditional into templates/crds.
@@ -32,7 +35,7 @@ manifests: controller-gen ## Generate raw CRDs (config/crd/bases) and wrap them 
 	@rm -f $(CRD_TEMPLATES_DIR)/*.yaml
 	@for f in $(CRD_RAW_DIR)/*.yaml; do \
 		name=$$(basename $$f); \
-		{ echo '{{- if .Values.crds.install }}'; cat $$f; echo '{{- end }}'; } > $(CRD_TEMPLATES_DIR)/$$name; \
+		{ echo '{{- if .Values.crds.install }}'; $(CRD_HELM_ESCAPE) $$f; echo '{{- end }}'; } > $(CRD_TEMPLATES_DIR)/$$name; \
 	done
 	@echo "CRDs generated in $(CRD_RAW_DIR) and wrapped into $(CRD_TEMPLATES_DIR)"
 
