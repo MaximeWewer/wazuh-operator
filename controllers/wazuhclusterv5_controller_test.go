@@ -24,13 +24,13 @@ import (
 	"strings"
 	"time"
 
-	batchv1 "k8s.io/api/batch/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	dto "github.com/prometheus/client_model/go"
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -40,6 +40,8 @@ import (
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	wazuhv1alpha1 "github.com/MaximeWewer/wazuh-operator/api/v1alpha1"
+	"github.com/MaximeWewer/wazuh-operator/internal/adapters"
+	"github.com/MaximeWewer/wazuh-operator/internal/metrics"
 	"github.com/MaximeWewer/wazuh-operator/internal/wazuh5"
 )
 
@@ -255,6 +257,26 @@ var _ = Describe("WazuhClusterV5 controller", func() {
 		reconcile("ap")
 		err := k8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "ap-agent-purge"}, &batchv1.CronJob{})
 		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the CronJob is deleted with the purge disabled")
+	})
+
+	It("exports the agent metrics and drops them with the cluster", func() {
+		r.AgentsSummary = func(context.Context, *wazuhv1alpha1.WazuhClusterV5) (*adapters.AgentsSummary, error) {
+			return &adapters.AgentsSummary{Active: 4, Disconnected: 1, Total: 5}, nil
+		}
+		DeferCleanup(func() { r.AgentsSummary = nil })
+		c := &wazuhv1alpha1.WazuhClusterV5{ObjectMeta: metav1.ObjectMeta{Name: "mx", Namespace: namespace}}
+		c.Status.Manager.Master.ReadyReplicas = 1
+		r.recordMetrics(ctx, c, true)
+		gauge := func(g interface{ Write(*dto.Metric) error }) float64 {
+			m := &dto.Metric{}
+			Expect(g.Write(m)).To(Succeed())
+			return m.GetGauge().GetValue()
+		}
+		Expect(gauge(metrics.WazuhAgentsConnected.WithLabelValues("mx", namespace))).To(Equal(4.0))
+		Expect(gauge(metrics.WazuhAPIReachable.WithLabelValues("mx", namespace))).To(Equal(1.0))
+
+		reconcile("mx") // the cluster does not exist
+		Expect(metrics.WazuhAgentsConnected.DeleteLabelValues("mx", namespace)).To(BeFalse(), "already removed")
 	})
 
 	It("refuses a name already used by a WazuhCluster", func() {

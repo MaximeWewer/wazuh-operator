@@ -42,6 +42,7 @@ import (
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	wazuhv1alpha1 "github.com/MaximeWewer/wazuh-operator/api/v1alpha1"
 	"github.com/MaximeWewer/wazuh-operator/internal/adapters"
+	"github.com/MaximeWewer/wazuh-operator/internal/metrics"
 	"github.com/MaximeWewer/wazuh-operator/internal/opensearch/security"
 	"github.com/MaximeWewer/wazuh-operator/internal/shared/clustertarget"
 	"github.com/MaximeWewer/wazuh-operator/internal/shared/patch"
@@ -76,6 +77,8 @@ type WazuhClusterV5Reconciler struct {
 	// WorkerQueues returns the events a manager node holds but has not indexed yet;
 	// tests replace it.
 	WorkerQueues func(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5, node string) (int64, error)
+	// AgentsSummary returns the agent counts of the cluster; tests replace it.
+	AgentsSummary func(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5) (*adapters.AgentsSummary, error)
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
 	// IndexerClient returns an OpenSearch client of the cluster; tests replace it.
@@ -123,6 +126,10 @@ func (r *WazuhClusterV5Reconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 	cluster := &wazuhv1alpha1.WazuhClusterV5{}
 	if err := r.Get(ctx, req.NamespacedName, cluster); err != nil {
+		if apierrors.IsNotFound(err) {
+			metrics.DeleteClusterMetrics(req.Name, req.Namespace)
+			metrics.DeleteWazuhClusterMetrics(req.Name, req.Namespace)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !cluster.DeletionTimestamp.IsZero() {
@@ -161,10 +168,56 @@ func (r *WazuhClusterV5Reconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	r.recordMetrics(ctx, cluster, ready)
 	if !ready {
 		return ctrl.Result{RequeueAfter: v5RequeueWhileProgressing}, nil
 	}
-	return ctrl.Result{}, nil
+	// Refreshes the agent metrics.
+	return ctrl.Result{RequeueAfter: v5RequeueWhenReady}, nil
+}
+
+// v5RequeueWhenReady paces the agent metrics of a ready cluster.
+const v5RequeueWhenReady = 5 * time.Minute
+
+// recordMetrics exports the component replicas and, from the Server API, the agents.
+func (r *WazuhClusterV5Reconciler) recordMetrics(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5, ready bool) {
+	metrics.SetWazuhClusterStatus(c.Name, c.Namespace, ready)
+	health := metrics.ClusterHealthYellow
+	if ready {
+		health = metrics.ClusterHealthGreen
+	}
+	metrics.SetClusterHealth(c.Name, c.Namespace, health)
+	for component, st := range map[string]wazuhv1alpha1.ComponentV5Status{
+		"indexer": c.Status.Indexer, "manager": c.Status.Manager.Master,
+		"worker": c.Status.Manager.Workers, "dashboard": c.Status.Dashboard,
+	} {
+		metrics.SetClusterReplicas(c.Name, c.Namespace, component, st.ReadyReplicas, st.Replicas)
+	}
+	if c.Status.Manager.Master.ReadyReplicas == 0 {
+		return
+	}
+	summary, err := r.agentsSummary(ctx, c)
+	metrics.SetWazuhAPIReachable(c.Name, c.Namespace, err == nil)
+	if err != nil {
+		log.FromContext(ctx).V(1).Info("agent summary unavailable", "error", err.Error())
+		return
+	}
+	metrics.SetWazuhAgentsConnected(c.Name, c.Namespace, summary.Active)
+	metrics.SetWazuhAgentsDisconnected(c.Name, c.Namespace, summary.Disconnected)
+	metrics.SetWazuhAgentsNeverConnected(c.Name, c.Namespace, summary.NeverConn)
+	metrics.SetWazuhAgentsPending(c.Name, c.Namespace, summary.Pending)
+	metrics.SetWazuhAgentsTotal(c.Name, c.Namespace, summary.Total)
+}
+
+func (r *WazuhClusterV5Reconciler) agentsSummary(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5) (*adapters.AgentsSummary, error) {
+	if r.AgentsSummary != nil {
+		return r.AgentsSummary(ctx, c)
+	}
+	api, err := wazuhreconciler.NewWazuhAPIClient(ctx, r.Client, clustertarget.FromWazuhClusterV5(c))
+	if err != nil {
+		return nil, err
+	}
+	return api.GetAgentsSummary(ctx)
 }
 
 type credentialsError struct{ msg string }
