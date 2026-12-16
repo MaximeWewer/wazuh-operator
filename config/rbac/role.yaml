@@ -180,6 +180,7 @@ rules:
   - wazuhcdblists
   - wazuhcertificates
   - wazuhclusters
+  - wazuhclusterv5s
   - wazuhdecoders
   - wazuhfilebeats
   - wazuhintegrations
@@ -220,6 +221,7 @@ rules:
   - wazuhcdblists/finalizers
   - wazuhcertificates/finalizers
   - wazuhclusters/finalizers
+  - wazuhclusterv5s/finalizers
   - wazuhdecoders/finalizers
   - wazuhfilebeats/finalizers
   - wazuhintegrations/finalizers
@@ -254,6 +256,7 @@ rules:
   - wazuhcdblists/status
   - wazuhcertificates/status
   - wazuhclusters/status
+  - wazuhclusterv5s/status
   - wazuhdecoders/status
   - wazuhfilebeats/status
   - wazuhintegrations/status

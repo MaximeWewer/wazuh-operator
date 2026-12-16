@@ -1,0 +1,144 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controllers
+
+import (
+	"context"
+	"fmt"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/scheme"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
+	wazuhv1alpha1 "github.com/MaximeWewer/wazuh-operator/api/v1alpha1"
+	"github.com/MaximeWewer/wazuh-operator/internal/wazuh5"
+)
+
+var _ = Describe("WazuhClusterV5 controller", func() {
+	var (
+		ctx       context.Context
+		namespace string
+		r         *WazuhClusterV5Reconciler
+	)
+
+	reconcile := func(name string) {
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: namespace, Name: name}})
+		Expect(err).NotTo(HaveOccurred())
+	}
+	get := func(name string, obj client.Object) {
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, obj)).To(Succeed())
+	}
+	readyCondition := func(name string) *metav1.Condition {
+		c := &wazuhv1alpha1.WazuhClusterV5{}
+		get(name, c)
+		return meta.FindStatusCondition(c.Status.Conditions, ConditionV5Ready)
+	}
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		namespace = fmt.Sprintf("v5ctrl-%d-%s", GinkgoRandomSeed(), randStringRunes(6))
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}})).To(Succeed())
+		r = &WazuhClusterV5Reconciler{Client: k8sClient, Scheme: scheme.Scheme}
+	})
+
+	It("creates the indexer and dashboard objects, and a second pass changes nothing", func() {
+		Expect(k8sClient.Create(ctx, &wazuhv1alpha1.WazuhClusterV5{
+			ObjectMeta: metav1.ObjectMeta{Name: "w", Namespace: namespace},
+			Spec:       wazuhv1alpha1.WazuhClusterV5Spec{Version: "5.0.0"},
+		})).To(Succeed())
+		reconcile("w")
+
+		n := wazuh5.NamesFor("w")
+		creds := &corev1.Secret{}
+		get(n.Credentials(), creds)
+		Expect(creds.OwnerReferences).To(BeEmpty(), "the passwords outlive the cluster, like its volumes")
+		for _, k := range wazuh5.AllPasswordKeys {
+			Expect(wazuh5.ValidatePassword(string(creds.Data[k]))).To(Succeed(), k)
+		}
+		dashCreds := &corev1.Secret{}
+		get(n.DashboardCredentials(), dashCreds)
+		Expect(string(dashCreds.Data[wazuh5.CredentialsFileKey])).NotTo(ContainSubstring(wazuh5.KeyIndexerAdmin))
+
+		sts := &appsv1.StatefulSet{}
+		get(n.Indexer(), sts)
+		dep := &appsv1.Deployment{}
+		get(n.Dashboard(), dep)
+		for _, name := range []string{n.Indexer(), n.IndexerHeadless(), n.Dashboard()} {
+			get(name, &corev1.Service{})
+		}
+		certs := &corev1.Secret{}
+		get(n.IndexerCerts(), certs)
+		Expect(readyCondition("w").Reason).To(Equal(ReasonV5Progressing))
+
+		reconcile("w")
+		again := &corev1.Secret{}
+		get(n.IndexerCerts(), again)
+		Expect(again.ResourceVersion).To(Equal(certs.ResourceVersion))
+		stsAgain := &appsv1.StatefulSet{}
+		get(n.Indexer(), stsAgain)
+		Expect(stsAgain.Generation).To(Equal(sts.Generation))
+		depAgain := &appsv1.Deployment{}
+		get(n.Dashboard(), depAgain)
+		Expect(depAgain.Generation).To(Equal(dep.Generation))
+	})
+
+	It("refuses a name already used by a WazuhCluster", func() {
+		Expect(k8sClient.Create(ctx, &wazuhv1.WazuhCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "same", Namespace: namespace},
+			Spec:       wazuhv1.WazuhClusterSpec{Version: "4.14.11"},
+		})).To(Succeed())
+		Expect(k8sClient.Create(ctx, &wazuhv1alpha1.WazuhClusterV5{
+			ObjectMeta: metav1.ObjectMeta{Name: "same", Namespace: namespace},
+			Spec:       wazuhv1alpha1.WazuhClusterV5Spec{Version: "5.0.0"},
+		})).To(Succeed())
+		reconcile("same")
+		Expect(readyCondition("same").Reason).To(Equal(ReasonV5NameConflict))
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: wazuh5.NamesFor("same").Indexer()}, &appsv1.StatefulSet{})).NotTo(Succeed())
+	})
+
+	It("reports user credentials that break the password policy", func() {
+		Expect(k8sClient.Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "mine", Namespace: namespace},
+			StringData: map[string]string{wazuh5.KeyIndexerAdmin: "short"},
+		})).To(Succeed())
+		Expect(k8sClient.Create(ctx, &wazuhv1alpha1.WazuhClusterV5{
+			ObjectMeta: metav1.ObjectMeta{Name: "byo", Namespace: namespace},
+			Spec:       wazuhv1alpha1.WazuhClusterV5Spec{Version: "5.0.0", CredentialsSecretName: "mine"},
+		})).To(Succeed())
+		reconcile("byo")
+		cond := readyCondition("byo")
+		Expect(cond.Reason).To(Equal(ReasonV5CredentialsInvalid))
+		Expect(cond.Message).To(ContainSubstring(wazuh5.KeyIndexerAdmin))
+	})
+
+	It("reports a Wazuh 5 version without a matrix entry", func() {
+		Expect(k8sClient.Create(ctx, &wazuhv1alpha1.WazuhClusterV5{
+			ObjectMeta: metav1.ObjectMeta{Name: "future", Namespace: namespace},
+			Spec:       wazuhv1alpha1.WazuhClusterV5Spec{Version: "5.9.0"},
+		})).To(Succeed())
+		reconcile("future")
+		Expect(readyCondition("future").Reason).To(Equal(ReasonUnsupportedVersion))
+	})
+})

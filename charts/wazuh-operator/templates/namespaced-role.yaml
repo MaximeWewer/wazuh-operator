@@ -191,6 +191,7 @@ rules:
   - wazuhagentgroupassignments
   - wazuhcdblists
   - wazuhclusters
+  - wazuhclusterv5s
   - wazuhcertificates
   - wazuhdecoders
   - wazuhfilebeats
@@ -231,6 +232,7 @@ rules:
   - wazuhagentgroupassignments/finalizers
   - wazuhcdblists/finalizers
   - wazuhclusters/finalizers
+  - wazuhclusterv5s/finalizers
   - wazuhcertificates/finalizers
   - wazuhdecoders/finalizers
   - wazuhfilebeats/finalizers
@@ -265,6 +267,7 @@ rules:
   - wazuhagentgroupassignments/status
   - wazuhcdblists/status
   - wazuhclusters/status
+  - wazuhclusterv5s/status
   - wazuhcertificates/status
   - wazuhdecoders/status
   - wazuhfilebeats/status

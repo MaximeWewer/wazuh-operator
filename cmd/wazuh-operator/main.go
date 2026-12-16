@@ -362,6 +362,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := (&controllers.WazuhClusterV5Reconciler{
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Recorder: mgr.GetEventRecorderFor("wazuhclusterv5-controller"),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "WazuhClusterV5")
+		os.Exit(1)
+	}
+
 	// Wazuh Controllers (reuse shared rule/decoder reconcilers created above)
 	if err := (&controllers.WazuhRuleReconciler{
 		Client:         mgr.GetClient(),
