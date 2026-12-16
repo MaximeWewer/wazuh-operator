@@ -37,7 +37,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
-	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	wazuhv1alpha1 "github.com/MaximeWewer/wazuh-operator/api/v1alpha1"
 	"github.com/MaximeWewer/wazuh-operator/internal/shared/patch"
 	"github.com/MaximeWewer/wazuh-operator/internal/wazuh5"
@@ -53,7 +52,6 @@ const (
 
 	ConditionV5Ready = "Ready"
 
-	ReasonV5NameConflict       = "NameConflict"
 	ReasonV5CredentialsInvalid = "CredentialsInvalid"
 	ReasonV5ReconcileError     = "ReconcileError"
 	ReasonV5Progressing        = "Progressing"
@@ -90,10 +88,10 @@ func (r *WazuhClusterV5Reconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	if _, err := versions.GetWazuh5VersionInfo(cluster.Spec.Version); err != nil {
 		return r.fail(ctx, cluster, ReasonUnsupportedVersion, err.Error())
 	}
-	if conflict, err := r.nameConflict(ctx, cluster); err != nil {
+	if conflict, err := nameConflict(ctx, r.Client, cluster); err != nil {
 		return ctrl.Result{}, err
 	} else if conflict != "" {
-		return r.fail(ctx, cluster, ReasonV5NameConflict, conflict)
+		return r.fail(ctx, cluster, ReasonNameConflict, conflict)
 	}
 
 	passwords, err := r.passwords(ctx, cluster)
@@ -122,20 +120,6 @@ func (r *WazuhClusterV5Reconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{RequeueAfter: v5RequeueWhileProgressing}, nil
 	}
 	return ctrl.Result{}, nil
-}
-
-// nameConflict reports a WazuhCluster of the same name in the namespace: both kinds
-// derive their object names from the cluster name.
-func (r *WazuhClusterV5Reconciler) nameConflict(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5) (string, error) {
-	v4 := &wazuhv1.WazuhCluster{}
-	err := r.Get(ctx, client.ObjectKeyFromObject(c), v4)
-	if apierrors.IsNotFound(err) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("a WazuhCluster named %q already exists in namespace %q: rename one of them", c.Name, c.Namespace), nil
 }
 
 type credentialsError struct{ msg string }

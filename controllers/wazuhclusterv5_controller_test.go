@@ -114,7 +114,7 @@ var _ = Describe("WazuhClusterV5 controller", func() {
 			Spec:       wazuhv1alpha1.WazuhClusterV5Spec{Version: "5.0.0"},
 		})).To(Succeed())
 		reconcile("same")
-		Expect(readyCondition("same").Reason).To(Equal(ReasonV5NameConflict))
+		Expect(readyCondition("same").Reason).To(Equal(ReasonNameConflict))
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: wazuh5.NamesFor("same").Indexer()}, &appsv1.StatefulSet{})).NotTo(Succeed())
 	})
 

@@ -238,6 +238,18 @@ func (r *WazuhClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, nil
 	}
 
+	// A WazuhClusterV5 created first with the same name owns the derived object names.
+	if conflict, err := nameConflict(ctx, r.Client, cluster); err != nil {
+		return ctrl.Result{}, err
+	} else if conflict != "" {
+		if r.Recorder != nil {
+			r.Recorder.Event(cluster, corev1.EventTypeWarning, ReasonNameConflict, conflict)
+		}
+		r.persistProgressingFailure(ctx, cluster, ReasonNameConflict, conflict)
+		// The other cluster is not watched: look again later in case it is gone.
+		return ctrl.Result{RequeueAfter: 5 * time.Minute}, nil
+	}
+
 	// Add finalizer if not present
 	if !controllerutil.ContainsFinalizer(cluster, wazuhClusterFinalizer) {
 		log.Info("Adding finalizer to WazuhCluster")
