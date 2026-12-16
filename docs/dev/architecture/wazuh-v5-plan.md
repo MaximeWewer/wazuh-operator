@@ -40,18 +40,37 @@ Shared CRDs select their target with an optional `kind` in `clusterRefs`, defaul
 
 ## To validate
 
-Checked against real 5.0.0 images before the code that depends on them is written.
+Checked against real 5.0.0 images before the code that depends on them is written
+(minikube, `wazuh-kubernetes` v5.0.0 manifests).
 
-- [ ] **V1** Indexer: security config directory and plugin path (`wazuh-indexer-security` or `opensearch-security`), `securityadmin.sh` behaviour
-- [ ] **V2** Indexer: container has to start as root; impact on the current pod security context
-- [ ] **V3** Manager to indexer user: the release notes say `wazuh-server`, the 5.0.0 image says `wazuh-manager`
-- [ ] **V4** Content Manager API: create, update, delete and promote (draft, test, custom) are idempotent enough for a reconcile loop
-- [ ] **V5** Server API: users, roles, groups and cluster endpoints the operator calls still exist with the same shape
-- [ ] **V6** Replacement for custom integrations and active responses, both absent from `wazuh-manager.conf`
-- [ ] **V7** 4.14 agents on a 5.0 manager: what works and what does not on ports 1514/1515
-- [ ] **V8** Certificates: `remoted` and `apid` pairs and their SANs, hot reload or restart
-- [ ] **V9** Worker scale-down and drain still behave as in 4.x
-- [ ] **V10** `prometheus-exporter` 3.6.0.0 loads in the 5.0.0 indexer
+- [x] **V1** Indexer: security config in `config/wazuh-indexer-security`, plugin in
+  `plugins/wazuh-indexer-security`, `securityadmin.sh` under its `tools/` works with the admin pair
+  (root only, the pair is `0600 root`). The node initializes its security index itself from
+  `internal_users.yml` and the credentials file; `nodes_dn` and `admin_dn` are read from the mounted certificates
+- [x] **V2** Indexer and dashboard entrypoints must start as root: they resolve the credentials, then
+  `setpriv` to the service user. The 4.x `runAsNonRoot` and fixed UIDs cannot be reused
+- [x] **V3** The manager always uses the `wazuh-manager` indexer user; `INDEXER_USERNAME` is ignored
+- [ ] **V4** Content Manager API: create, update, delete and promote (draft, test, custom) are idempotent enough for a reconcile loop (phase 5)
+- [x] **V5** Server API: `security/*`, `groups`, `agents` and `cluster/{nodes,status}` unchanged; API user `wazuh`.
+  Gone: `manager/*`, `rules`, `decoders`, `lists`, `active-response`, `cluster/ruleset/synchronization`,
+  `cluster/analysisd/reload`, `cluster/{node}/stats`. New: `cluster/reload`, `cluster/configuration/validation`,
+  `cluster/{node}/daemons/stats`, `agents/enrollment-tokens`
+- [ ] **V6** Replacement for custom integrations and active responses (phase 5). Confirmed absent: the
+  `wazuh-manager.conf` schema only has `auth`, `cluster`, `global`, `indexer`, `logging`, `remote`,
+  `task-manager`, `vulnerability-detection`, `wdb`
+- [ ] **V7** 4.14 agents on a 5.0 manager: what works and what does not on ports 1514/1515 (phase 3)
+- [x] **V8** `remoted.pem` and `apid.pem` are `serverAuth` pairs whose SANs cover the agent and API
+  Service names plus `localhost`, `127.0.0.1`, `::1`; the manager refuses to start without `apid`.
+  `remoted` loads its certificate at start only: a rotation needs a restart. Files must be
+  `root:wazuh-manager 0640` regular files, not secret symlinks
+- [ ] **V9** Worker scale-down and drain still behave as in 4.x (phase 4)
+- [x] **V10** `prometheus-exporter` 3.6.0.0 loads and serves metrics. Installing it needs a config
+  directory without the empty `admin_dn` of the shipped `opensearch.yml`, and `OPENSEARCH_PATH_CONF` set
+
+Also seen: the dashboard verifies the indexer hostname (`verificationMode: full`) and reaches the
+Server API as `wazuh-internal-client` with `run_as`, trusting the manager CA. Credentials for all
+three images come from a `KEY=value` file at `/run/secrets/wazuh-credentials`, which must be a
+regular root-readable file.
 
 ## Phases
 
@@ -86,7 +105,8 @@ once V1, V2 and V8 are validated on 5.0 images.
 - [ ] Indexer: paths, credentials at startup, removed plugins, `setup.yml`
 - [ ] Dashboard: 5.0 settings, `wazuh-internal-client` API user, CA and hostname verification
 - [ ] Optional `kind` in `clusterRefs`, dispatched by `clustertarget.Resolve`: `OpenSearch*` CRDs working on both versions
-- [ ] Reuse or fork the indexer, dashboard, certificate, networking and monitoring builders, per V1, V2 and V8
+- [ ] Own indexer and dashboard builders (root start, paths, credentials file, per V1 and V2); shared
+  certificate generation with the `remoted` and `apid` profiles (V8), Services and monitoring
 - [ ] Name collision check
 
 ### 3. Manager
