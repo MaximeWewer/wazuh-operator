@@ -70,6 +70,10 @@ test-e2e-full: ## Run full E2E test suite including scaling tests
 	./test/e2e/scripts/test-configuration.sh
 	./test/e2e/scripts/test-scaling.sh
 
+.PHONY: test-e2e-wazuh5
+test-e2e-wazuh5: ## Run the Wazuh 5 and migration e2e tests (MINIKUBE_PROFILE required, SCENARIO=cluster|migration).
+	MINIKUBE_PROFILE=$(MINIKUBE_PROFILE) ./test/e2e/wazuh5/run.sh $(SCENARIO)
+
 ##@ Build
 
 .PHONY: build
