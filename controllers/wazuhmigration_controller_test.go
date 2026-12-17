@@ -30,6 +30,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -144,6 +145,22 @@ var _ = Describe("WazuhMigration controller", func() {
 		Expect(k8sClient.Create(ctx, target)).To(Succeed())
 		target.Status.Phase = PhaseV5Ready
 		Expect(k8sClient.Status().Update(ctx, target)).To(Succeed())
+	})
+
+	It("accepts a spec with explicit false fields", func() {
+		// Unstructured: the Go type would drop the false before it is stored.
+		u := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": wazuhv1alpha1.GroupVersion.String(), "kind": "WazuhMigration",
+			"metadata": map[string]any{"name": "move", "namespace": namespace},
+			"spec": map[string]any{"source": map[string]any{"name": "old"}, "target": map[string]any{"name": "lab"},
+				"dryRun": false, "withRBAC": false},
+		}}
+		Expect(k8sClient.Create(ctx, u)).To(Succeed())
+		reconcile()
+		Expect(migration().Status.Phase).To(Equal(wazuhv1alpha1.MigrationPhaseStoppingSource))
+		Expect(k8sClient.Delete(ctx, migration())).To(Succeed())
+		reconcile()
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: "move"}, u))).To(BeTrue())
 	})
 
 	It("stops the source, exports, imports, restarts the target, checks, and lets the source go when deleted", func() {

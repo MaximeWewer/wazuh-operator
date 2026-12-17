@@ -89,13 +89,15 @@ func (r *WazuhMigrationReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		if err := r.deleteExportPod(ctx, m); err != nil {
 			return ctrl.Result{}, err
 		}
+		before := m.DeepCopy()
 		if controllerutil.RemoveFinalizer(m, migrationFinalizer) {
-			return ctrl.Result{}, r.Update(ctx, m)
+			return ctrl.Result{}, r.patchFinalizers(ctx, m, before)
 		}
 		return ctrl.Result{}, nil
 	}
+	before := m.DeepCopy()
 	if controllerutil.AddFinalizer(m, migrationFinalizer) {
-		if err := r.Update(ctx, m); err != nil {
+		if err := r.patchFinalizers(ctx, m, before); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -118,6 +120,13 @@ func (r *WazuhMigrationReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return r.check(ctx, m)
 	}
 	return ctrl.Result{}, nil
+}
+
+// patchFinalizers sends the finalizers alone. An update sends the whole object
+// without its false and empty fields: the API server takes a "dryRun: false" that
+// disappears for a change of the immutable spec, and refuses it.
+func (r *WazuhMigrationReconciler) patchFinalizers(ctx context.Context, m, before *wazuhv1alpha1.WazuhMigration) error {
+	return r.Patch(ctx, m, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 }
 
 func (r *WazuhMigrationReconciler) setPhase(ctx context.Context, m *wazuhv1alpha1.WazuhMigration, phase, message string) error {
