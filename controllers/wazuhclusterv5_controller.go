@@ -735,6 +735,15 @@ func (r *WazuhClusterV5Reconciler) applyDeployment(ctx context.Context, c *wazuh
 	return r.Update(ctx, current)
 }
 
+// deploymentRolledOut reports whether every pod runs the current template and
+// is ready. Replicas counts the old pods too: during a rolling update the old
+// pod is ready and the new one updated, which alone would look finished.
+func deploymentRolledOut(d *appsv1.Deployment) bool {
+	want := *d.Spec.Replicas
+	return d.Status.ObservedGeneration == d.Generation && d.Status.Replicas == want &&
+		d.Status.ReadyReplicas == want && d.Status.UpdatedReplicas == want
+}
+
 // updateReadiness records the replicas and the Ready condition.
 func (r *WazuhClusterV5Reconciler) updateReadiness(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5) (bool, error) {
 	n := wazuh5.NamesFor(c.Name)
@@ -767,8 +776,7 @@ func (r *WazuhClusterV5Reconciler) updateReadiness(ctx context.Context, c *wazuh
 	removing := c.Status.Indexer.RemovingNode + c.Status.Manager.Workers.RemovingNode
 	c.Status.Dashboard = wazuhv1alpha1.ComponentV5Status{Replicas: *dep.Spec.Replicas, ReadyReplicas: dep.Status.ReadyReplicas}
 
-	ready := dep.Status.ObservedGeneration == dep.Generation &&
-		dep.Status.ReadyReplicas == *dep.Spec.Replicas && dep.Status.UpdatedReplicas == *dep.Spec.Replicas
+	ready := deploymentRolledOut(dep)
 	restore, err := activeRestore(ctx, r.Client, c)
 	if err != nil {
 		return false, err
