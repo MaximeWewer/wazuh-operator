@@ -16,7 +16,7 @@ func TestGetNodeQueuedEvents(t *testing.T) {
 		case "/cluster/w-0/daemons/stats":
 			_, _ = w.Write([]byte(`{"data":{"affected_items":[
 				{"name":"wazuh-manager-remoted","metrics":{"queues":{"received":{"size":64,"usage":5}}}},
-				{"name":"wazuh-manager-analysisd","global":[{"name":"router.queue.size","value":3},{"name":"indexer.queue.size","value":2},{"name":"server.events.received","value":900}]}]}}`))
+				{"name":"wazuh-manager-analysisd","global":[{"name":"router.queue.size","value":3},{"name":"indexer.queue.size","value":2},{"name":"server.events.received","value":900},{"name":"router.eps.5m","value":0.0033333333333333335}]}]}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"title":"Resource Not Found","error":1730}`))

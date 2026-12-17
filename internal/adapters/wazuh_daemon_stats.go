@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 )
@@ -57,13 +58,14 @@ func parseQueuedEvents(raw []byte) (int64, error) {
 				Metrics struct {
 					Queues struct {
 						Received struct {
-							Usage int64 `json:"usage"`
+							Usage float64 `json:"usage"`
 						} `json:"received"`
 					} `json:"queues"`
 				} `json:"metrics"`
 				Global []struct {
-					Name  string `json:"name"`
-					Value int64  `json:"value"`
+					Name string `json:"name"`
+					// Rates such as router.eps.5m, in the same list, are fractional.
+					Value float64 `json:"value"`
 				} `json:"global"`
 			} `json:"affected_items"`
 		} `json:"data"`
@@ -71,7 +73,7 @@ func parseQueuedEvents(raw []byte) (int64, error) {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return 0, fmt.Errorf("decode daemon stats: %w", err)
 	}
-	var queued int64
+	var queued float64
 	for _, item := range out.Data.AffectedItems {
 		queued += item.Metrics.Queues.Received.Usage
 		for _, m := range item.Global {
@@ -80,5 +82,5 @@ func parseQueuedEvents(raw []byte) (int64, error) {
 			}
 		}
 	}
-	return queued, nil
+	return int64(math.Ceil(queued)), nil
 }
