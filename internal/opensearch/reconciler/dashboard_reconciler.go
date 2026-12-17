@@ -271,13 +271,18 @@ func (r *DashboardReconciler) reconcileConfigMap(ctx context.Context, cluster *w
 		}
 	}
 
+	apiSecretName := constants.APICredentialsName(cluster.Name)
+	apiSecret := &corev1.Secret{}
+	apiSecretErr := r.Get(ctx, types.NamespacedName{Name: apiSecretName, Namespace: cluster.Namespace}, apiSecret)
+	if apiSecretErr == nil {
+		configBuilder.WithAPIPassword(string(apiSecret.Data[constants.SecretKeyAPIPassword]))
+	}
+
 	// Auto-resolve default API credentials from the operator-managed secret
 	// when no explicit wazuhPlugin credentials are configured
 	if configBuilder.NeedsDefaultCredentials() {
 		resolvedCredentials := make(map[string]string)
-		apiSecretName := constants.APICredentialsName(cluster.Name)
-		apiSecret := &corev1.Secret{}
-		if err := r.Get(ctx, types.NamespacedName{Name: apiSecretName, Namespace: cluster.Namespace}, apiSecret); err == nil {
+		if apiSecretErr == nil {
 			if username, ok := apiSecret.Data[constants.SecretKeyAPIUsername]; ok {
 				resolvedCredentials["default:username"] = string(username)
 			}

@@ -17,12 +17,15 @@ limitations under the License.
 package configmaps
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
+
+	"sigs.k8s.io/yaml"
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	"github.com/MaximeWewer/wazuh-operator/internal/opensearch/config"
@@ -32,6 +35,7 @@ import (
 
 // DashboardConfigMapBuilder builds ConfigMaps for OpenSearch Dashboard configuration
 type DashboardConfigMapBuilder struct {
+	apiPassword  string
 	clusterName  string
 	namespace    string
 	indexerHost  string
@@ -109,6 +113,13 @@ func (b *DashboardConfigMapBuilder) WithWazuhPlugin(pluginConfig *wazuhv1.WazuhP
 // WithManagerAPIURL sets the default manager API URL
 func (b *DashboardConfigMapBuilder) WithManagerAPIURL(url string) *DashboardConfigMapBuilder {
 	b.managerAPIURL = url
+	return b
+}
+
+// WithAPIPassword tells the builder the password the pod receives as API_PASSWORD,
+// which wazuh_app_config.sh writes to the effective wazuh.yml.
+func (b *DashboardConfigMapBuilder) WithAPIPassword(password string) *DashboardConfigMapBuilder {
+	b.apiPassword = password
 	return b
 }
 
@@ -339,7 +350,7 @@ func (b *DashboardConfigMapBuilder) buildWazuhConfig() string {
 			fmt.Fprintf(&sb, "      url: %s\n", endpoint.URL)
 			fmt.Fprintf(&sb, "      port: %d\n", port)
 			fmt.Fprintf(&sb, "      username: %s\n", username)
-			fmt.Fprintf(&sb, "      password: %s\n", password)
+			fmt.Fprintf(&sb, "      password: %s\n", yamlScalar(password))
 			fmt.Fprintf(&sb, "      run_as: %v\n", endpoint.RunAs)
 		}
 	} else {
@@ -375,7 +386,7 @@ func (b *DashboardConfigMapBuilder) buildWazuhConfig() string {
 			}
 		}
 		fmt.Fprintf(&sb, "      username: %s\n", username)
-		fmt.Fprintf(&sb, "      password: %s\n", password)
+		fmt.Fprintf(&sb, "      password: %s\n", yamlScalar(password))
 		fmt.Fprintf(&sb, "      run_as: %v\n", runAs)
 	}
 
@@ -419,7 +430,7 @@ func (b *DashboardConfigMapBuilder) buildWazuhConfig() string {
 
 		// Enrollment Password
 		if b.wazuhPlugin.EnrollmentPassword != "" {
-			fmt.Fprintf(&sb, "enrollment.password: %s\n", b.wazuhPlugin.EnrollmentPassword)
+			fmt.Fprintf(&sb, "enrollment.password: %s\n", yamlScalar(b.wazuhPlugin.EnrollmentPassword))
 		}
 
 		// Cron Prefix
@@ -515,6 +526,15 @@ echo "Wazuh APP configured by operator with custom API endpoints"
 	// Default script that uses environment variables for host configuration
 	// This is the user's requested simplified version
 	// Default credentials use Wazuh API admin user (wazuh:wazuh)
+	//
+	// The password is quoted only when YAML needs it: the script is part of the
+	// config hash, and changing it for all would restart every running dashboard.
+	quote := ""
+	if yamlScalar(b.apiPassword) != b.apiPassword {
+		quote = `q="'"
+api_password="$q${api_password//$q/$q$q}$q"
+`
+	}
 	return `#!/bin/bash
 # Wazuh App Config Script (Operator-managed)
 # Wazuh Docker Copyright (C) 2017, Wazuh Inc. (License GPLv2)
@@ -524,7 +544,7 @@ wazuh_port="${API_PORT:-55000}"
 api_username="${API_USERNAME:-wazuh}"
 api_password="${API_PASSWORD:-wazuh}"
 api_run_as="${RUN_AS:-false}"
-
+` + quote + `
 dashboard_config_file="/usr/share/wazuh-dashboard/data/wazuh/config/wazuh.yml"
 
 # Create directory if it doesn't exist
@@ -568,4 +588,25 @@ func (b *DashboardConfigMapBuilder) requestHeadersAllowlist() string {
 		fmt.Fprintf(&sb, "  - %s\n", h)
 	}
 	return sb.String()
+}
+
+// yamlScalar renders a string as a YAML value. It is quoted only when YAML
+// would not read the plain form back as the same string, as with a generated
+// password that starts with % or @: quoting every value would change the
+// configuration of running dashboards, and restart them.
+func yamlScalar(s string) string {
+	if s == "" {
+		return s
+	}
+	var plain struct {
+		V any `json:"v"`
+	}
+	if err := yaml.Unmarshal([]byte("v: "+s+"\n"), &plain); err == nil && plain.V == s {
+		return s
+	}
+	quoted, err := json.Marshal(s)
+	if err != nil {
+		return s
+	}
+	return string(quoted)
 }
