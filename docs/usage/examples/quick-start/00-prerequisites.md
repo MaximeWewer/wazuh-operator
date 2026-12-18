@@ -1,6 +1,6 @@
 # Prerequisites for Quick Start
 
-Before deploying a Wazuh cluster, ensure your environment meets these requirements:
+Check these requirements before you deploy a Wazuh cluster.
 
 ## Kubernetes Cluster
 
@@ -16,22 +16,19 @@ Before deploying a Wazuh cluster, ensure your environment meets these requiremen
 
 ### Install the Operator
 
-If not already installed:
+If the operator is not installed yet, install it with Helm. The chart also installs the CRDs (`crds.install`, default `true`).
 
 ```bash
-# Install CRDs
-kubectl apply -f https://raw.githubusercontent.com/MaximeWewer/wazuh-operator/main/config/crd/bases/
-
-# Install operator via Helm
+# Install the operator and its CRDs via Helm
 helm template wazuh-operator ./charts/wazuh-operator \
-  --namespace wazuh-operator | kubectl apply -f -
+  --namespace wazuh-operator | kubectl apply --server-side -f -
 ```
 
 ## Verify Prerequisites
 
 ```bash
 # Check Kubernetes version
-kubectl version --short
+kubectl version
 
 # Check available storage
 kubectl get sc
@@ -43,4 +40,4 @@ kubectl logs -f deploy/wazuh-operator-controller-manager -n wazuh-operator
 
 ## Next Steps
 
-Once prerequisites are met, proceed to [01-minimal-cluster.yaml](./01-minimal-cluster.yaml).
+When every prerequisite is met, go on to [01-minimal-cluster.yaml](./01-minimal-cluster.yaml).

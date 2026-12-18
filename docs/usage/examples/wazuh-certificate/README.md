@@ -1,10 +1,11 @@
 # Wazuh Certificate Examples
 
-`WazuhCertificate` manages a TLS certificate as a standalone resource - an
-alternative to the inline `spec.tls` block on `WazuhCluster`. Useful when you
-want per-certificate lifecycle (auto-renewal, custom SANs) managed separately.
+`WazuhCertificate` manages a TLS certificate as a standalone resource. It is an
+alternative to the inline `spec.tls` block of `WazuhCluster`. Use it when you
+want to manage the lifecycle of one certificate (auto-renewal, custom SANs) on
+its own.
 
-This CRD uses a single `spec.clusterRef` (name + namespace).
+This CRD targets one cluster through `spec.clusterRef` (name + namespace).
 
 | File | Type | Description |
 | ---- | ---- | ----------- |

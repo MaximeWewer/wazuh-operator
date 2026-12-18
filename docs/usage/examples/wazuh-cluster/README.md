@@ -1,8 +1,8 @@
 # Wazuh Cluster Examples
 
-`WazuhCluster` feature variations. For content CRDs (rules, decoders,
-integrations, agent groups) see [../wazuh-content/](../wazuh-content/);
-for certificates see [../wazuh-certificate/](../wazuh-certificate/).
+`WazuhCluster` feature variants. For content CRDs (rules, decoders,
+integrations, agent groups), see [../wazuh-content/](../wazuh-content/).
+For certificates, see [../wazuh-certificate/](../wazuh-certificate/).
 
 | File | Description |
 | ---- | ----------- |

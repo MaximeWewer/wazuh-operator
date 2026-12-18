@@ -1,10 +1,14 @@
 # Wazuh Content Examples
 
 Declarative Wazuh Manager content: detection rules, log decoders, CDB lists,
-active response scripts, agent groups and custom integrations. These CRDs target
-one or more clusters via `spec.clusterRefs`; the operator mounts the content into
-the manager pods and injects the matching `ossec.conf` blocks. See the
-[Detection Content guide](../../features/detection-content.md) for the full model.
+active response scripts, agent groups and custom integrations. Each CRD targets
+one or more clusters through `spec.clusterRefs`. The operator mounts the content
+into the manager pods and injects the matching `ossec.conf` blocks. The
+[Detection Content guide](../../features/detection-content.md) describes the full model.
+
+These examples are for Wazuh 4.x. Wazuh 5 content uses `WazuhIntegrationV5`,
+`WazuhDecoderV5`, `WazuhRuleV5` and `WazuhKVDB` (`v1alpha1`); see the
+[Wazuh 5 guide](../../getting-started/wazuh5.md).
 
 | File | Kind | Description |
 | ---- | ---- | ----------- |

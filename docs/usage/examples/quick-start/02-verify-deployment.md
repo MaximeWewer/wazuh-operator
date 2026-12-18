@@ -1,6 +1,6 @@
 # Verify Deployment
 
-After applying the minimal cluster manifest, use these steps to verify the deployment.
+After you apply the minimal cluster manifest, follow these steps to verify the deployment.
 
 ## Check Cluster Status
 
@@ -31,7 +31,7 @@ kubectl get pods -n wazuh
 kubectl get svc -n wazuh
 
 # Services created:
-# - wazuh-quickstart-manager          (ClusterIP) - Wazuh API
+# - wazuh-quickstart-manager-master   (ClusterIP) - Wazuh API
 # - wazuh-quickstart-indexer          (ClusterIP) - OpenSearch
 # - wazuh-quickstart-dashboard        (NodePort)  - Web UI
 ```
@@ -78,7 +78,7 @@ kubectl logs -f deploy/wazuh-operator-controller-manager -n wazuh-operator
 
 ```bash
 # Check dashboard logs
-kubectl logs -l app.kubernetes.io/component=wazuh-dashboard -n wazuh
+kubectl logs -l app.kubernetes.io/name=wazuh-dashboard -n wazuh
 ```
 
 ## Cleanup

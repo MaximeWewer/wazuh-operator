@@ -1,6 +1,6 @@
 # ArgoCD Integration
 
-This directory contains ArgoCD Application manifests for deploying Wazuh Operator and clusters.
+This directory contains ArgoCD Application manifests that deploy the Wazuh Operator and Wazuh clusters.
 
 ## Prerequisites
 
@@ -23,15 +23,15 @@ kubectl apply -f cluster-application.yaml
 
 ## Files
 
-- `operator-application.yaml` - ArgoCD Application for the operator
-- `cluster-application.yaml` - ArgoCD Application for a Wazuh cluster
-- `appproject.yaml` - Optional AppProject for isolation
+- `operator-application.yaml`: ArgoCD Application for the operator
+- `cluster-application.yaml`: ArgoCD Application for a Wazuh cluster
+- `appproject.yaml`: optional AppProject for isolation
 
 ## Customization
 
 ### Using Helm Values
 
-Edit the `helm.values` section in the Application manifests to customize:
+To customize the deployment, edit the `helm.values` section of the Application manifests:
 
 ```yaml
 spec:
@@ -46,7 +46,7 @@ spec:
 
 ### Using Kustomize
 
-For kustomize-based deployment:
+For a Kustomize-based deployment, point `path` at an overlay. This repository ships no overlay, so use one from your own repository:
 
 ```yaml
 spec:
@@ -58,7 +58,7 @@ spec:
 
 ## Multi-Environment Setup
 
-For multiple environments, create separate Applications with different:
+For multiple environments, create one Application per environment, each with its own:
 
 - `spec.destination.namespace`
 - `spec.source.helm.values`
@@ -66,7 +66,7 @@ For multiple environments, create separate Applications with different:
 
 ## Sync Policies
 
-The examples use manual sync. For automated GitOps:
+The examples use manual sync. To sync automatically:
 
 ```yaml
 spec:

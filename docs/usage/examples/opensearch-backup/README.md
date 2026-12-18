@@ -1,6 +1,6 @@
 # OpenSearch Backup Examples
 
-Snapshot and restore the **OpenSearch indexer** data via repositories,
+Snapshot and restore the **OpenSearch indexer** data with repositories,
 snapshots, scheduled policies and restores. For **Wazuh Manager** backups, see
 [../wazuh-backup/](../wazuh-backup/).
 

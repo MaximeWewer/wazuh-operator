@@ -1,7 +1,7 @@
 # OpenSearch Security Examples
 
 Manage OpenSearch security: users, roles, role mappings, tenants, action groups
-and authentication backends. For index/ISM management, see
+and authentication backends. For index and ISM management, see
 [../opensearch-index/](../opensearch-index/).
 
 | File | Kind | Description |
