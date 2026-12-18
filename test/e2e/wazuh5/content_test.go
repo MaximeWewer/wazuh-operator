@@ -20,6 +20,7 @@ package wazuh5
 
 import (
 	"fmt"
+	"os"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -160,7 +161,7 @@ const indexerAccess = `
 apiVersion: v1
 kind: Secret
 metadata: {name: analyst-password, namespace: %[1]s}
-stringData: {password: "Analyst.e2e-Passw0rd-7"}
+stringData: {password: "Kx7-Nightly.Read3r-2026"}
 ---
 apiVersion: resources.wazuh.com/v1
 kind: OpenSearchRole
@@ -237,7 +238,9 @@ var _ = Describe("Wazuh 5 resources", Ordered, Label("content"), func() {
 	})
 	AfterEach(func() { dumpOnFailure(ns) })
 	AfterAll(func() {
-		_, _ = kubectl("", "-n", ns, "delete", kinds, "--all", "--timeout=180s")
+		if os.Getenv("E2E_KEEP") == "" || !CurrentSpecReport().Failed() {
+			_, _ = kubectl("", "-n", ns, "delete", kinds, "--all", "--timeout=180s")
+		}
 		cleanup(ns, "wazuhenrollmenttoken/agents", "wazuhclusterv5/lab")
 	})
 
@@ -255,6 +258,14 @@ var _ = Describe("Wazuh 5 resources", Ordered, Label("content"), func() {
 	indexer := func(user, password, path string) string {
 		out, _ := script(ns, "lab-indexer-0", "wazuh-indexer", fmt.Sprintf(
 			`curl -sk -w ' %%{http_code}' -u '%s:%s' 'https://localhost:9200%s'`, user, password, path))
+		return out
+	}
+	// monitors returns the monitors of this name, as the Alerting plugin finds them.
+	monitors := func(name string) string {
+		out, _ := script(ns, "lab-indexer-0", "wazuh-indexer", fmt.Sprintf(
+			`curl -sk -w ' %%{http_code}' -u 'admin:%s' -H 'Content-Type: application/json' -X GET `+
+				`'https://localhost:9200/_plugins/_alerting/monitors/_search' -d '{"query":{"match_phrase":{"monitor.name":"%s"}}}'`,
+			adminPassword(), name))
 		return out
 	}
 	// apiAs logs in on the Server API and returns the HTTP status of a request.
@@ -300,7 +311,9 @@ curl -sk -o /dev/null -w '%%{http_code}' -X %s -H "Authorization: Bearer $T" 'ht
 		Eventually(phase("wazuhrole/agent-reader"), 5*time.Minute).Should(Equal("Ready"))
 		Eventually(phase("wazuhuser/reader"), 5*time.Minute).Should(Equal("Ready"))
 		Eventually(func() string { return apiAs("reader", "Reader.e2e-Passw0rd", "GET", "/agents") }, 3*time.Minute).Should(Equal("200"))
-		Expect(apiAs("reader", "Reader.e2e-Passw0rd", "DELETE", "/agents?agents_list=all&status=all&older_than=0s")).To(Equal("403"), "the role reads only")
+		// List endpoints answer 200 with the items the role allows; an action
+		// outside the role is refused.
+		Expect(apiAs("reader", "Reader.e2e-Passw0rd", "GET", "/cluster/status")).To(Equal("403"), "the role grants agent:read only")
 	})
 
 	It("creates an agent group and assigns the agents to it", func() {
@@ -317,16 +330,16 @@ curl -sk -o /dev/null -w '%%{http_code}' -X %s -H "Authorization: Bearer $T" 'ht
 		Eventually(phase("opensearchrole/states-reader"), 5*time.Minute).Should(Equal("Ready"))
 		Eventually(phase("opensearchuser/analyst"), 5*time.Minute).Should(Equal("Ready"))
 		Eventually(func() string {
-			return indexer("analyst", "Analyst.e2e-Passw0rd-7", "/wazuh-states-inventory-*/_count")
+			return indexer("analyst", "Kx7-Nightly.Read3r-2026", "/wazuh-states-inventory-*/_count")
 		}, 3*time.Minute).Should(HaveSuffix(" 200"))
-		Expect(indexer("analyst", "Analyst.e2e-Passw0rd-7", "/_cluster/settings")).To(HaveSuffix(" 403"), "no cluster permission")
+		Expect(indexer("analyst", "Kx7-Nightly.Read3r-2026", "/_cluster/settings")).To(HaveSuffix(" 403"), "no cluster permission")
 	})
 
 	It("creates an Active Response channel and monitor", func() {
 		apply(fmt.Sprintf(alerting, ns))
 		Eventually(phase("opensearchnotificationchannel/block-ip"), 5*time.Minute).Should(Equal("Ready"))
 		Eventually(phase("opensearchmonitor/web-attack-ar"), 5*time.Minute).Should(Equal("Ready"))
-		out := indexer("admin", adminPassword(), "/_plugins/_alerting/monitors/_search?q=monitor.name:web-attack-ar")
+		out := monitors("web-attack-ar")
 		Expect(out).To(ContainSubstring("active_response_monitor"))
 		Expect(out).To(HaveSuffix(" 200"))
 	})
@@ -341,10 +354,9 @@ curl -sk -o /dev/null -w '%%{http_code}' -X %s -H "Authorization: Bearer $T" 'ht
 	It("removes everything from the cluster when the objects are deleted", func() {
 		must("", "-n", ns, "delete", kinds, "--all", "--timeout=300s")
 		Eventually(func() string { return apiAs("reader", "Reader.e2e-Passw0rd", "GET", "/agents") }, 3*time.Minute).Should(Equal("401"))
-		Eventually(func() string { return indexer("analyst", "Analyst.e2e-Passw0rd-7", "/_plugins/_security/authinfo") }, 3*time.Minute).Should(HaveSuffix(" 401"))
-		Eventually(func() string {
-			return indexer("admin", adminPassword(), "/_plugins/_alerting/monitors/_search?q=monitor.name:web-attack-ar")
-		}, 3*time.Minute).ShouldNot(ContainSubstring("active_response_monitor"))
+		Eventually(func() string { return indexer("analyst", "Kx7-Nightly.Read3r-2026", "/_plugins/_security/authinfo") }, 3*time.Minute).Should(HaveSuffix(" 401"))
+		Eventually(monitors, 3*time.Minute).WithArguments("web-attack-ar").Should(
+			And(HaveSuffix(" 200"), Not(ContainSubstring("active_response_monitor"))))
 		Eventually(func() (string, error) { return apiCall(ns, "lab", "GET", "/groups", "") }, 3*time.Minute).
 			ShouldNot(ContainSubstring(`"web"`), "the group is deleted")
 	})
