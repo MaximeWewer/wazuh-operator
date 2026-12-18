@@ -1169,7 +1169,7 @@ CronJob/golden-agent-purge:
                 for ST in disconnected; do
                     if [ "false" = "true" ]; then
                         echo "[dry-run] agents status=$ST older_than=30d:"
-                        curl -sk -H "Authorization: Bearer $TOKEN" "$BASE/agents?agents_list=all&status=$ST&older_than=30d&select=id,name,lastKeepAlive&limit=500"
+                        curl -sk -H "Authorization: Bearer $TOKEN" "$BASE/agents?status=$ST&older_than=30d&select=id,name,lastKeepAlive&limit=500"
                     else
                         echo "deleting agents status=$ST older_than=30d"
                         curl -sk -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/agents?agents_list=all&status=$ST&older_than=30d"
