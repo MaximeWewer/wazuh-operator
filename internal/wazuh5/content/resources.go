@@ -117,7 +117,8 @@ func DecoderName(d *wazuhv1alpha1.WazuhDecoderV5) string {
 }
 
 // RuleResource is the resource of a rule. logsource.product must name the
-// integration: it defaults to it, and enabled defaults to true.
+// integration: it defaults to it. enabled defaults to true, and status to
+// experimental: Security Analytics refuses a rule without one.
 func RuleResource(r *wazuhv1alpha1.WazuhRuleV5, integrationTitle string) (map[string]any, error) {
 	res, err := object(r.Spec.Rule, "rule")
 	if err != nil {
@@ -139,6 +140,9 @@ func RuleResource(r *wazuhv1alpha1.WazuhRuleV5, integrationTitle string) (map[st
 	res["logsource"] = logsource
 	if _, ok := res["enabled"]; !ok {
 		res["enabled"] = true
+	}
+	if s, _ := res["status"].(string); s == "" {
+		res["status"] = "experimental"
 	}
 	return res, nil
 }

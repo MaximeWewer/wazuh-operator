@@ -151,13 +151,13 @@ func TestRuleResourceDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, _ := json.Marshal(res)
-	if string(out) != `{"detection":{"condition":"s","s":{"a":1}},"enabled":true,"logsource":{"product":"apache"},"metadata":{"title":"T"}}` {
+	if string(out) != `{"detection":{"condition":"s","s":{"a":1}},"enabled":true,"logsource":{"product":"apache"},"metadata":{"title":"T"},"status":"experimental"}` {
 		t.Fatalf("rule: %s", out)
 	}
 
-	rule.Spec.Rule = runtime.RawExtension{Raw: []byte(`{"metadata":{"title":"T"},"enabled":false,"logsource":{"product":"other"},"detection":{}}`)}
+	rule.Spec.Rule = runtime.RawExtension{Raw: []byte(`{"metadata":{"title":"T"},"enabled":false,"status":"stable","logsource":{"product":"other"},"detection":{}}`)}
 	res, _ = content.RuleResource(rule, "apache")
-	if res["enabled"] != false || res["logsource"].(map[string]any)["product"] != "other" {
+	if res["enabled"] != false || res["status"] != "stable" || res["logsource"].(map[string]any)["product"] != "other" {
 		t.Fatalf("explicit values overridden: %v", res)
 	}
 
