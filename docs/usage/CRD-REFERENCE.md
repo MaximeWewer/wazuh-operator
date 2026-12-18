@@ -1071,7 +1071,7 @@ and rules name their integration with `integrationRef`, in the same namespace; i
 | `root` | decoder | `false` | Entry point of every event of the custom space: exactly one per cluster as soon as it has decoders or KVDBs |
 | `decoder` | decoder | | `name` (`decoder/<name>/<version>`), `parents`, `check`, `parse\|<field>`, `normalize`, `metadata` |
 | `content` | KVDB | | The whole key-value map |
-| `rule` | rule | | `metadata.title` (unique), `detection`, `level`, `status`, `logsource`, `mitre`, `compliance`. `logsource.product` defaults to the integration title, `enabled` to `true` |
+| `rule` | rule | | `metadata.title` (unique), `detection`, `level`, `status`, `logsource`, `mitre`, `compliance`. `logsource.product` defaults to the integration title, `enabled` to `true`, `status` to `experimental` |
 
 The status gives `phase` (`Pending`, `Synced` once promoted to the custom space, `Failed`),
 `message`, and the `id` the Content Manager gave the resource.
@@ -1157,7 +1157,8 @@ spec:
 
 Wazuh 4 custom integrations (Slack, PagerDuty, scripts) and active responses are gone from the
 manager. Wazuh 5 replaces them with indexer Notifications channels and Alerting monitors on the
-`wazuh-findings-v5-*` indices; the operator does not manage them yet.
+`wazuh-findings-v5-*` indices: see [OpenSearchNotificationChannel](#opensearchnotificationchannel)
+and [OpenSearchMonitor](#opensearchmonitor).
 
 ---
 

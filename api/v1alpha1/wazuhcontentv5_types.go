@@ -175,7 +175,8 @@ type WazuhRuleV5Spec struct {
 
 	// Rule is the Sigma-like rule definition: metadata (title, unique in the
 	// cluster), enabled, status, level, logsource, detection, mitre,
-	// compliance. logsource.product defaults to the integration title.
+	// compliance. logsource.product defaults to the integration title, enabled
+	// to true and status to experimental.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Type=object
 	// +kubebuilder:pruning:PreserveUnknownFields
