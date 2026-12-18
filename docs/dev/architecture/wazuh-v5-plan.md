@@ -160,7 +160,7 @@ once V1, V2 and V8 are validated on 5.0 images.
 
 ## Testing
 
-- [ ] Unit and golden tests for both engines
+- [x] Unit and golden tests for both engines (`controllers/testdata/golden`, `v5-*.yaml` for Wazuh 5)
 - [x] e2e 4.14: fresh install, and operator upgrade without pod restart
 - [x] Credential rotation: desired passwords in `<name>-credentials`, the ones in use in
   `<name>-credentials-applied`; indexer users by REST with the admin certificate, manager keystores,
