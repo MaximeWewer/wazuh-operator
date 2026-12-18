@@ -1,25 +1,25 @@
 # Wazuh Operator Documentation
 
-Master documentation index for the Wazuh Kubernetes Operator.
+Every page of the Wazuh Operator documentation, grouped by what you want to do.
 
-## Quick Start
+## Quick start
 
 ```bash
-# Install operator
+# Install the operator
 helm template wazuh-operator oci://ghcr.io/maximewewer/charts/wazuh-operator \
-  --namespace wazuh-operator | kubectl apply -f -
+  --namespace wazuh-operator --create-namespace | kubectl apply --server-side -f -
 
-# Deploy cluster
+# Deploy Wazuh 4.14
 helm template wazuh-cluster oci://ghcr.io/maximewewer/charts/wazuh-cluster \
   --namespace wazuh | kubectl apply -f -
-
-# Check status
 kubectl get wazuhcluster -n wazuh
 ```
 
+For Wazuh 5.0 (alpha), follow [Getting started with Wazuh 5](usage/getting-started/wazuh5.md).
+
 ## Videos
 
-Short (~20s) videos recorded on a minikube lab - every terminal line is real `kubectl` output. Previews play inline; click one for the full-resolution MP4 with sound.
+Short (about 20 s) videos recorded on a minikube lab with Wazuh 4. Every terminal line is real `kubectl` output. Previews play inline; click one for the full-resolution MP4 with sound.
 
 | | |
 | --- | --- |
@@ -33,11 +33,11 @@ Short (~20s) videos recorded on a minikube lab - every terminal line is real `ku
 | Property        | Value                                       |
 | --------------- | ------------------------------------------- |
 | **Type**        | Kubernetes Operator                         |
-| **Language**    | Go 1.26                                   |
+| **Language**    | Go 1.27                                     |
 | **Framework**   | Kubebuilder v4 + controller-runtime         |
-| **CRDs**        | 29 Custom Resource Definitions              |
-| **Controllers** | 29 reconciliation controllers               |
-| **API Group**   | `resources.wazuh.com/v1`                    |
+| **CRDs**        | 40 custom resource definitions              |
+| **Controllers** | 36 controllers                              |
+| **API groups**  | `resources.wazuh.com/v1` (Wazuh 4.x and shared kinds), `resources.wazuh.com/v1alpha1` (Wazuh 5.0, alpha) |
 | **Target**      | Kubernetes 1.25+                            |
 
 ## Documentation
@@ -46,12 +46,13 @@ Short (~20s) videos recorded on a minikube lab - every terminal line is real `ku
 
 - [Prerequisites](usage/getting-started/prerequisites.md) - Required tools and cluster requirements
 - [Installation](usage/getting-started/installation.md) - Install the operator
-- [Quick Start](usage/getting-started/quick-start.md) - Deploy your first cluster
+- [Quick Start](usage/getting-started/quick-start.md) - Deploy a first Wazuh 4 cluster
+- [Getting started with Wazuh 5](usage/getting-started/wazuh5.md) - Deploy Wazuh 5.0, enroll agents, migrate from 4.14
 
 ### User Guide
 
 - [User Documentation](usage/README.md) - Complete user guide index
-- [CRD Reference](usage/CRD-REFERENCE.md) - API documentation for all 29 CRDs
+- [CRD Reference](usage/CRD-REFERENCE.md) - Fields and defaults of the 40 custom resources
 - [Examples](usage/examples/README.md) - Ready-to-use configurations
 
 ### Key Features
@@ -68,13 +69,15 @@ Short (~20s) videos recorded on a minikube lab - every terminal line is real `ku
 ### Operations
 
 - [Production Deployment](usage/operations/production-deployment.md) - HA, scaling, security, finalizers, health checks
-- [Upgrade Guide](usage/operations/upgrade-guide.md) - Upgrade the operator and managed clusters
+- [Upgrade Guide](usage/operations/upgrade-guide.md) - Upgrade the operator and Wazuh, move from 4.x to 5.0
 
 ### Developer Guide
 
 - [Developer Documentation](dev/README.md) - Contributing and architecture
 - [Operator Design](dev/architecture/operator-design.md) - Architecture overview
 - [Testing Guide](dev/testing/testing-guide.md) - How to test
+- [Wazuh 5 end-to-end tests](dev/e2e-wazuh5.md) - Run the Wazuh 5 scenarios on kind or minikube
+- [Wazuh 5 plan](dev/architecture/wazuh-v5-plan.md) - Design decisions behind the Wazuh 5 support
 
 ### Technical Reference
 
@@ -94,9 +97,11 @@ Short (~20s) videos recorded on a minikube lab - every terminal line is real `ku
 
 | Path                      | Description                                                          |
 | ------------------------- | -------------------------------------------------------------------- |
-| `api/v1/`                 | CRD type definitions (v1 storage version)                            |
-| `controllers/`            | 29 Kubernetes controllers                                            |
-| `internal/wazuh/`         | Wazuh reconcilers, config, builders, drain                           |
+| `api/v1/`                 | CRD types of Wazuh 4.x and the shared kinds                          |
+| `api/v1alpha1/`           | CRD types of Wazuh 5.0 (alpha)                                       |
+| `controllers/`            | 36 Kubernetes controllers                                            |
+| `internal/wazuh/`         | Wazuh 4.x reconcilers, config, builders, drain                       |
+| `internal/wazuh5/`        | Wazuh 5.0 builders, API clients, backup, migration                   |
 | `internal/opensearch/`    | OpenSearch reconcilers, API clients, config, builders                |
 | `internal/certificates/`  | TLS certificate reconciler and generation                            |
 | `internal/networking/`    | Gateway API and Ingress reconcilers + builders                       |
