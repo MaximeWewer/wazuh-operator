@@ -30,7 +30,7 @@ type OpenSearchIndexTemplateSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// Index patterns that the template applies to
 	// +kubebuilder:validation:Required

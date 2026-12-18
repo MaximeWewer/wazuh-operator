@@ -9,6 +9,8 @@ metadata:
 spec:
   group: resources.wazuh.com
   names:
+    categories:
+    - wazuh4
     kind: WazuhCDBList
     listKind: WazuhCDBListList
     plural: wazuhcdblists
@@ -36,7 +38,10 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: WazuhCDBList is the Schema for the wazuhcdblists API.
+        description: |-
+          WazuhCDBList is the Schema for the wazuhcdblists API.
+
+          Wazuh 4.x only: it applies to WazuhCluster resources.
         properties:
           apiVersion:
             description: |-

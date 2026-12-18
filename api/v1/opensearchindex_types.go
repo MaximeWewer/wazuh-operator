@@ -31,7 +31,7 @@ type OpenSearchIndexSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// Settings are the index settings
 	// +optional

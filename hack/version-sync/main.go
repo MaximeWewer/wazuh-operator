@@ -65,6 +65,11 @@ const (
 	// minWazuh is the oldest Wazuh version the operator supports; older tags are ignored.
 	minWazuhMajor = 4
 	minWazuhMinor = 9
+
+	// maxWazuhMajor is the only Wazuh major this matrix serves. Wazuh 5 is not an
+	// in-place upgrade of 4.x and is deployed through its own kind, so a 5.x row here
+	// would become the WazuhCluster chart default and move 4.x clusters to 5.x.
+	maxWazuhMajor = 4
 )
 
 var (
@@ -194,10 +199,10 @@ func run(ctx context.Context, file string, dryRun bool, summaryFn string) error 
 }
 
 func isSupported(v *versions.Version) bool {
-	if v.Major > minWazuhMajor {
-		return true
+	if v.Major > maxWazuhMajor || v.Major < minWazuhMajor {
+		return false
 	}
-	return v.Major == minWazuhMajor && v.Minor >= minWazuhMinor
+	return v.Major > minWazuhMajor || v.Minor >= minWazuhMinor
 }
 
 var mapRowRe = regexp.MustCompile(

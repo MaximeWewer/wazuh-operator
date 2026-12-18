@@ -277,7 +277,7 @@ func (r *IndexReconciler) buildDynamicSettings(index *wazuhv1.OpenSearchIndex) m
 }
 
 // getOpenSearchClientForRef builds an HTTP adapter for the given cluster ref.
-func (r *IndexReconciler) getOpenSearchClientForRef(ctx context.Context, ref wazuhv1.WazuhClusterRef) (*adapters.OpenSearchHTTPAdapter, error) {
+func (r *IndexReconciler) getOpenSearchClientForRef(ctx context.Context, ref wazuhv1.ClusterTargetRef) (*adapters.OpenSearchHTTPAdapter, error) {
 	if r.ClientFactory == nil {
 		return nil, fmt.Errorf("client factory not configured")
 	}

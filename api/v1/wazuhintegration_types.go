@@ -176,13 +176,15 @@ const (
 // +kubebuilder:object:root=true
 // +kubebuilder:storageversion
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:scope=Namespaced,shortName=wintegration
+// +kubebuilder:resource:scope=Namespaced,shortName=wintegration,categories=wazuh4
 // +kubebuilder:printcolumn:name="Integration",type=string,JSONPath=`.spec.name`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Target",type=string,JSONPath=`.spec.targetNodes`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // WazuhIntegration is the Schema for the wazuhintegrations API.
+//
+// Wazuh 4.x only: it applies to WazuhCluster resources.
 type WazuhIntegration struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

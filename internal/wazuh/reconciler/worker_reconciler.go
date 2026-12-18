@@ -34,11 +34,11 @@ import (
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	"github.com/MaximeWewer/wazuh-operator/internal/adapters"
 	"github.com/MaximeWewer/wazuh-operator/internal/metrics"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/clustertarget"
 	shareddrain "github.com/MaximeWewer/wazuh-operator/internal/shared/drain"
 	"github.com/MaximeWewer/wazuh-operator/internal/utils"
 	"github.com/MaximeWewer/wazuh-operator/internal/wazuh/drain"
 	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
-	"github.com/MaximeWewer/wazuh-operator/pkg/dns"
 )
 
 // WorkerReconciler handles reconciliation of Wazuh Worker nodes
@@ -341,14 +341,11 @@ func (r *WorkerReconciler) verifyDrainComplete(ctx context.Context, cluster *waz
 
 // ensureWazuhClient creates or reuses a Wazuh API client
 func (r *WorkerReconciler) ensureWazuhClient(ctx context.Context, cluster *wazuhv1.WazuhCluster) error {
-	// Build the Wazuh API URL from the cluster name
-	// The master service is typically named {cluster-name}-manager-master
-	masterServiceName := cluster.Name + "-manager-master"
-	baseURL := fmt.Sprintf("https://%s:%d",
-		dns.ServiceFQDN(masterServiceName, cluster.Namespace), constants.PortManagerAPI)
+	target := clustertarget.FromWazuhCluster(cluster)
+	baseURL := wazuhAPIBaseURL(target)
 
 	// Get API credentials from secret
-	username, password, err := r.getWazuhAPICredentials(ctx, cluster)
+	username, password, err := getWazuhAPICredentials(ctx, r.Client, target)
 	if err != nil {
 		return fmt.Errorf("failed to get Wazuh API credentials: %w", err)
 	}
@@ -366,46 +363,6 @@ func (r *WorkerReconciler) ensureWazuhClient(ctx context.Context, cluster *wazuh
 	r.wazuhClientCredentialsHash = credentialsHash
 
 	return nil
-}
-
-// getWazuhAPICredentials retrieves the Wazuh API credentials from the cluster
-func (r *WorkerReconciler) getWazuhAPICredentials(ctx context.Context, cluster *wazuhv1.WazuhCluster) (string, string, error) {
-	// Check if credentials are specified in the cluster spec
-	if cluster.Spec.Manager != nil && cluster.Spec.Manager.APICredentials != nil {
-		secretName := cluster.Spec.Manager.APICredentials.GetSecretName()
-		if secretName != "" {
-			secret := &corev1.Secret{}
-			if err := r.Get(ctx, types.NamespacedName{Name: secretName, Namespace: cluster.Namespace}, secret); err != nil {
-				return "", "", fmt.Errorf("failed to get API credentials secret: %w", err)
-			}
-
-			usernameKey := cluster.Spec.Manager.APICredentials.UsernameKey
-			if usernameKey == "" {
-				usernameKey = "username"
-			}
-			passwordKey := cluster.Spec.Manager.APICredentials.PasswordKey
-			if passwordKey == "" {
-				passwordKey = "password"
-			}
-
-			username := string(secret.Data[usernameKey])
-			password := string(secret.Data[passwordKey])
-			return username, password, nil
-		}
-	}
-
-	// Default: try to get from default credentials secret
-	defaultSecretName := constants.APICredentialsName(cluster.Name)
-	secret := &corev1.Secret{}
-	if err := r.Get(ctx, types.NamespacedName{Name: defaultSecretName, Namespace: cluster.Namespace}, secret); err != nil {
-		if errors.IsNotFound(err) {
-			// Use default credentials
-			return constants.DefaultWazuhAPIUsername, "wazuh", nil
-		}
-		return "", "", fmt.Errorf("failed to get default API credentials secret: %w", err)
-	}
-
-	return string(secret.Data[constants.SecretKeyAPIUsername]), string(secret.Data[constants.SecretKeyAPIPassword]), nil
 }
 
 // ResetDrainState resets the drain state after a successful scale-down

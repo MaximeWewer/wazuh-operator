@@ -30,8 +30,18 @@ rules:
   - ""
   resources:
   - persistentvolumeclaims
+  verbs:
+  - delete
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
+  - ""
+  resources:
   - pods
   verbs:
+  - create
   - delete
   - get
   - list
@@ -180,6 +190,7 @@ rules:
   - wazuhcdblists
   - wazuhcertificates
   - wazuhclusters
+  - wazuhclustersv5
   - wazuhdecoders
   - wazuhfilebeats
   - wazuhintegrations
@@ -205,6 +216,8 @@ rules:
   - opensearchindextemplates/finalizers
   - opensearchindices/finalizers
   - opensearchismpolicies/finalizers
+  - opensearchmonitors/finalizers
+  - opensearchnotificationchannels/finalizers
   - opensearchrestores/finalizers
   - opensearchrolemappings/finalizers
   - opensearchroles/finalizers
@@ -220,12 +233,19 @@ rules:
   - wazuhcdblists/finalizers
   - wazuhcertificates/finalizers
   - wazuhclusters/finalizers
+  - wazuhclustersv5/finalizers
   - wazuhdecoders/finalizers
+  - wazuhdecodersv5/finalizers
+  - wazuhenrollmenttokens/finalizers
   - wazuhfilebeats/finalizers
   - wazuhintegrations/finalizers
+  - wazuhintegrationsv5/finalizers
+  - wazuhkvdbs/finalizers
+  - wazuhmigrations/finalizers
   - wazuhrestores/finalizers
   - wazuhroles/finalizers
   - wazuhrules/finalizers
+  - wazuhrulesv5/finalizers
   - wazuhusers/finalizers
   verbs:
   - update
@@ -239,6 +259,8 @@ rules:
   - opensearchindextemplates/status
   - opensearchindices/status
   - opensearchismpolicies/status
+  - opensearchmonitors/status
+  - opensearchnotificationchannels/status
   - opensearchrestores/status
   - opensearchrolemappings/status
   - opensearchroles/status
@@ -251,20 +273,48 @@ rules:
   - wazuhagentgroupassignments/status
   - wazuhagentgroups/status
   - wazuhbackups/status
+  - wazuhbackupsv5/status
   - wazuhcdblists/status
   - wazuhcertificates/status
   - wazuhclusters/status
+  - wazuhclustersv5/status
   - wazuhdecoders/status
+  - wazuhdecodersv5/status
+  - wazuhenrollmenttokens/status
   - wazuhfilebeats/status
   - wazuhintegrations/status
+  - wazuhintegrationsv5/status
+  - wazuhkvdbs/status
+  - wazuhmigrations/status
   - wazuhrestores/status
+  - wazuhrestoresv5/status
   - wazuhroles/status
   - wazuhrules/status
+  - wazuhrulesv5/status
   - wazuhusers/status
   verbs:
   - get
   - patch
   - update
+- apiGroups:
+  - resources.wazuh.com
+  resources:
+  - opensearchmonitors
+  - opensearchnotificationchannels
+  - wazuhbackupsv5
+  - wazuhdecodersv5
+  - wazuhenrollmenttokens
+  - wazuhintegrationsv5
+  - wazuhkvdbs
+  - wazuhmigrations
+  - wazuhrestoresv5
+  - wazuhrulesv5
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
 - apiGroups:
   - storage.k8s.io
   resources:

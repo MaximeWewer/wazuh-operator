@@ -42,6 +42,7 @@ import (
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	"github.com/MaximeWewer/wazuh-operator/internal/adapters"
 	"github.com/MaximeWewer/wazuh-operator/internal/metrics"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/clustertarget"
 	"github.com/MaximeWewer/wazuh-operator/internal/telemetry"
 	"github.com/MaximeWewer/wazuh-operator/internal/utils"
 )
@@ -221,14 +222,14 @@ func (r *WazuhAPIAgentGroupAssignmentReconciler) Reconcile(ctx context.Context, 
 func (r *WazuhAPIAgentGroupAssignmentReconciler) reconcileForCluster(
 	ctx context.Context,
 	assignment *wazuhv1.WazuhAgentGroupAssignment,
-	ref wazuhv1.WazuhClusterRef,
+	ref wazuhv1.ClusterTargetRef,
 	sel compiledSelector,
 	selErr error,
 	st *wazuhv1.AgentGroupAssignmentClusterStatus,
 ) error {
-	cluster := &wazuhv1.WazuhCluster{}
 	clusterNN := types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}
-	if err := r.Get(ctx, clusterNN, cluster); err != nil {
+	cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
+	if err != nil {
 		if errors.IsNotFound(err) {
 			st.Phase = wazuhv1.WazuhRBACPhasePending
 			st.Message = fmt.Sprintf("WazuhCluster %s not found", clusterNN)
@@ -333,8 +334,8 @@ func (r *WazuhAPIAgentGroupAssignmentReconciler) Delete(ctx context.Context, ass
 	var retryErr error
 
 	for _, ref := range assignment.Spec.ClusterRefs {
-		cluster := &wazuhv1.WazuhCluster{}
-		if err := r.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}, cluster); err != nil {
+		cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
+		if err != nil {
 			// Cluster is gone: nothing to clean up, do not block finalizer.
 			log.Info("Cluster not found during delete, skipping API cleanup", "cluster", ref.Name)
 			continue

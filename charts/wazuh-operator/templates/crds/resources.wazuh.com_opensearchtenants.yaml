@@ -60,11 +60,15 @@ spec:
                   Each entry must specify both name and namespace.
                 items:
                   description: |-
-                    WazuhClusterRef references a WazuhCluster by name and namespace.
-                    Both fields are mandatory; cross-namespace references are supported and
-                    require the consuming CR to opt into multi-cluster propagation via
-                    ClusterRefs lists.
+                    ClusterTargetRef references the cluster a shared CRD applies to: a WazuhCluster
+                    (Wazuh 4) or a WazuhClusterV5 (Wazuh 5).
                   properties:
+                    kind:
+                      description: Kind of the cluster resource. Empty means WazuhCluster.
+                      enum:
+                      - WazuhCluster
+                      - WazuhClusterV5
+                      type: string
                     name:
                       description: Name of the WazuhCluster resource
                       minLength: 1

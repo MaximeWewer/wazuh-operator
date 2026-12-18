@@ -23,13 +23,13 @@ import (
 // WazuhUserSpec defines the desired state of an internal Wazuh Manager API user.
 // The user is created on the Wazuh API and linked to the referenced roles.
 type WazuhUserSpec struct {
-	// ClusterRefs lists the WazuhCluster instances this user targets.
+	// ClusterRefs lists the clusters this user targets: WazuhCluster, or WazuhClusterV5 with kind.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinItems=1
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// Username for the Wazuh API user. Defaults to metadata.name.
 	// +optional

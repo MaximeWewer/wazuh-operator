@@ -32,6 +32,7 @@ import (
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	"github.com/MaximeWewer/wazuh-operator/internal/adapters"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/clustertarget"
 	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
 )
 
@@ -40,7 +41,7 @@ type RulesetAPIFactory func(ctx context.Context, c client.Client, cluster *wazuh
 
 // clusterRulesetAPI is the RulesetAPIFactory of the cluster's Wazuh API.
 func clusterRulesetAPI(ctx context.Context, c client.Client, cluster *wazuhv1.WazuhCluster) (RulesetValidationAPI, error) {
-	return buildWazuhAPIClient(ctx, c, cluster)
+	return buildWazuhAPIClient(ctx, c, clustertarget.FromWazuhCluster(cluster))
 }
 
 // validateContentForCluster validates the rule or decoder file content the ConfigMap cmName

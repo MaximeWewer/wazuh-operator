@@ -38,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -66,6 +67,7 @@ import (
 	wazuhreconciler "github.com/MaximeWewer/wazuh-operator/internal/wazuh/reconciler"
 	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
 	"github.com/MaximeWewer/wazuh-operator/pkg/logging"
+	"github.com/MaximeWewer/wazuh-operator/pkg/versions"
 )
 
 const (
@@ -220,6 +222,33 @@ func (r *WazuhClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	// Handle deletion
 	if !cluster.DeletionTimestamp.IsZero() {
 		return r.handleDeletion(ctx, cluster)
+	}
+
+	// A WazuhCluster deploys Wazuh 4.x only. The CRD schema rejects any other major,
+	// but an object stored before that rule existed can still hold one: leave its
+	// workloads untouched rather than roll a 4.x deployment onto another major.
+	if !isWazuhClusterVersion(cluster.Spec.Version) {
+		msg := fmt.Sprintf("WazuhCluster deploys Wazuh %d.x only, spec.version is %q: "+
+			"set it back to a %d.x version, or deploy Wazuh 5 with the WazuhClusterV5 kind",
+			versions.WazuhClusterMajorVersion, cluster.Spec.Version, versions.WazuhClusterMajorVersion)
+		log.Info("Skipping reconciliation of an unsupported Wazuh version", "version", cluster.Spec.Version)
+		if r.Recorder != nil {
+			r.Recorder.Event(cluster, corev1.EventTypeWarning, ReasonUnsupportedVersion, msg)
+		}
+		r.persistProgressingFailure(ctx, cluster, ReasonUnsupportedVersion, msg)
+		return ctrl.Result{}, nil
+	}
+
+	// A WazuhClusterV5 created first with the same name owns the derived object names.
+	if conflict, err := nameConflict(ctx, r.Client, cluster); err != nil {
+		return ctrl.Result{}, err
+	} else if conflict != "" {
+		if r.Recorder != nil {
+			r.Recorder.Event(cluster, corev1.EventTypeWarning, ReasonNameConflict, conflict)
+		}
+		r.persistProgressingFailure(ctx, cluster, ReasonNameConflict, conflict)
+		// The other cluster is not watched: look again later in case it is gone.
+		return ctrl.Result{RequeueAfter: 5 * time.Minute}, nil
 	}
 
 	// Add finalizer if not present
@@ -2452,7 +2481,7 @@ func (r *WazuhClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	})
 
 	ctrlBuilder := ctrl.NewControllerManagedBy(mgr).
-		For(&wazuhv1.WazuhCluster{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&wazuhv1.WazuhCluster{}, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, managersStoppedChanged))).
 		WithEventFilter(eventLogPredicate("WazuhCluster", &wazuhv1.WazuhCluster{})).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&appsv1.Deployment{}).
@@ -2631,4 +2660,28 @@ func hasIngressEnabled(cluster *wazuhv1.WazuhCluster) bool {
 func componentNotReady(s *wazuhv1.ComponentStatus) bool {
 	want := max(s.Replicas, s.DesiredReplicas)
 	return want == 0 || s.ReadyReplicas < want
+}
+
+// ReasonUnsupportedVersion is the condition and event reason of a WazuhCluster whose
+// spec.version is not a Wazuh major this kind deploys.
+const ReasonUnsupportedVersion = "UnsupportedVersion"
+
+// isWazuhClusterVersion reports whether version belongs to the Wazuh major a
+// WazuhCluster deploys. Only the major is checked: older 4.x minors that were
+// accepted before keep being reconciled.
+func isWazuhClusterVersion(version string) bool {
+	v, err := versions.ParseVersion(version)
+	return err == nil && v.Major == versions.WazuhClusterMajorVersion
+}
+
+// managersStoppedChanged passes a WazuhCluster whose managers-stopped annotation
+// was set or removed: it changes no generation.
+var managersStoppedChanged = predicate.Funcs{
+	CreateFunc:  func(event.CreateEvent) bool { return false },
+	DeleteFunc:  func(event.DeleteEvent) bool { return false },
+	GenericFunc: func(event.GenericEvent) bool { return false },
+	UpdateFunc: func(e event.UpdateEvent) bool {
+		return e.ObjectOld.GetAnnotations()[wazuhv1.AnnotationManagersStoppedBy] !=
+			e.ObjectNew.GetAnnotations()[wazuhv1.AnnotationManagersStoppedBy]
+	},
 }

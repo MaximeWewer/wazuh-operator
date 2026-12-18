@@ -30,7 +30,7 @@ type OpenSearchSnapshotRepositorySpec struct {
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// Type is the repository type
 	// Note: s3/gcs/azure/hdfs types require the corresponding repository plugin to be installed

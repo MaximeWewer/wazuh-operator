@@ -40,6 +40,7 @@ import (
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	"github.com/MaximeWewer/wazuh-operator/internal/adapters"
 	"github.com/MaximeWewer/wazuh-operator/internal/metrics"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/clustertarget"
 	"github.com/MaximeWewer/wazuh-operator/internal/telemetry"
 	"github.com/MaximeWewer/wazuh-operator/internal/utils"
 )
@@ -176,14 +177,14 @@ func (r *WazuhAPIRoleReconciler) reconcileForCluster(
 	ctx context.Context,
 	role *wazuhv1.WazuhRole,
 	roleName string,
-	ref wazuhv1.WazuhClusterRef,
+	ref wazuhv1.ClusterTargetRef,
 	st *wazuhv1.WazuhRBACClusterStatus,
 ) error {
 	log := logf.FromContext(ctx).WithValues("cluster", ref.Name, "clusterNamespace", ref.Namespace)
 
-	cluster := &wazuhv1.WazuhCluster{}
 	clusterNN := types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}
-	if err := r.Get(ctx, clusterNN, cluster); err != nil {
+	cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
+	if err != nil {
 		if errors.IsNotFound(err) {
 			st.Phase = wazuhv1.WazuhRBACPhasePending
 			st.Message = fmt.Sprintf("WazuhCluster %s not found", clusterNN)
@@ -344,8 +345,8 @@ func (r *WazuhAPIRoleReconciler) Delete(ctx context.Context, role *wazuhv1.Wazuh
 	var cleanupErrs []string
 	for _, ref := range role.Spec.ClusterRefs {
 		st := byKey[clusterKey(ref.Name, ref.Namespace)]
-		cluster := &wazuhv1.WazuhCluster{}
-		if err := r.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}, cluster); err != nil {
+		cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
+		if err != nil {
 			if errors.IsNotFound(err) {
 				// The cluster itself is gone, so the role went with it: nothing to delete.
 				log.Info("Cluster not found during delete, skipping API cleanup", "cluster", ref.Name)

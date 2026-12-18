@@ -14,9 +14,9 @@ import wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 
 // matchesCluster returns true if any entry in refs targets the given cluster.
 // Used to filter multi-cluster OpenSearch CRs against a single cluster.
-func matchesCluster(refs []wazuhv1.WazuhClusterRef, name, namespace string) bool {
+func matchesCluster(refs []wazuhv1.ClusterTargetRef, name, namespace string) bool {
 	for _, ref := range refs {
-		if ref.Name == name && ref.Namespace == namespace {
+		if ref.ClusterKind() == wazuhv1.ClusterKindWazuhCluster && ref.Name == name && ref.Namespace == namespace {
 			return true
 		}
 	}

@@ -30,7 +30,7 @@ type OpenSearchUserSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// DefaultAdmin marks this user as the default admin for the cluster.
 	// Only one user per cluster can be marked as defaultAdmin.

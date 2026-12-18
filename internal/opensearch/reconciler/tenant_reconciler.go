@@ -102,7 +102,7 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, tenant *wazuhv1.OpenSe
 	specHash, _ := patch.ComputeSpecHash(tenant.Spec)
 
 	res := ReconcileMultiCluster(ctx, tenant.Spec.ClusterRefs, r.ClientFactory, tenant.Status.ClusterStatuses,
-		func(ctx context.Context, apiClient *api.Client, ref wazuhv1.WazuhClusterRef) (string, error) {
+		func(ctx context.Context, apiClient *api.Client, ref wazuhv1.ClusterTargetRef) (string, error) {
 			securityAPI := api.NewSecurityAPI(apiClient)
 			existing, err := securityAPI.GetTenant(ctx, tenant.Name)
 			if err != nil {

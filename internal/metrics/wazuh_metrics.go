@@ -234,3 +234,13 @@ func SetWazuhDecodersTotal(cluster, namespace string, count int) {
 func SetWazuhCertificateExpiry(cluster, namespace, certType string, expiryUnix int64) {
 	WazuhCertificateExpiry.WithLabelValues(cluster, namespace, certType).Set(float64(expiryUnix))
 }
+
+// DeleteWazuhClusterMetrics removes the cluster status, agent and API metrics of a
+// deleted cluster.
+func DeleteWazuhClusterMetrics(cluster, namespace string) {
+	for _, g := range []*prometheus.GaugeVec{WazuhClusterStatus, WazuhAgentsConnected, WazuhAgentsDisconnected,
+		WazuhAgentsNeverConnected, WazuhAgentsPending, WazuhAgentsTotal, WazuhAPIReachable} {
+		g.DeleteLabelValues(cluster, namespace)
+	}
+	WazuhManagerNodes.DeletePartialMatch(prometheus.Labels{"cluster": cluster, "namespace": namespace})
+}

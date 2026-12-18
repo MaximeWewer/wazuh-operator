@@ -32,6 +32,7 @@ import (
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	"github.com/MaximeWewer/wazuh-operator/internal/adapters"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/clustertarget"
 	"github.com/MaximeWewer/wazuh-operator/internal/utils"
 	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
 	"github.com/MaximeWewer/wazuh-operator/pkg/versions"
@@ -139,7 +140,7 @@ func (r *ClusterReconciler) reconcileRulesetReload(ctx context.Context, cluster 
 		return nil
 	}
 
-	api, err := buildWazuhAPIClient(ctx, r.Client, cluster)
+	api, err := buildWazuhAPIClient(ctx, r.Client, clustertarget.FromWazuhCluster(cluster))
 	if err != nil {
 		return err
 	}

@@ -30,7 +30,7 @@ type OpenSearchSnapshotSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// Repository is the name of the snapshot repository
 	// The repository must exist (OpenSearchSnapshotRepository CRD)

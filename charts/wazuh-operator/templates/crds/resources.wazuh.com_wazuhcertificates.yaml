@@ -9,6 +9,8 @@ metadata:
 spec:
   group: resources.wazuh.com
   names:
+    categories:
+    - wazuh4
     kind: WazuhCertificate
     listKind: WazuhCertificateList
     plural: wazuhcertificates
@@ -39,7 +41,10 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: WazuhCertificate is the Schema for the wazuhcertificates API
+        description: |-
+          WazuhCertificate is the Schema for the wazuhcertificates API
+
+          Wazuh 4.x only: it applies to WazuhCluster resources.
         properties:
           apiVersion:
             description: |-

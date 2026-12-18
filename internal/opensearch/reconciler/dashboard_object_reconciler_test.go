@@ -56,7 +56,7 @@ func newDashboardObjectFixture(t *testing.T, obj *wazuhv1.OpenSearchDashboardObj
 		WithStatusSubresource(&wazuhv1.OpenSearchDashboardObject{}).Build()
 	apis := map[string]*fakeDashboardAPI{}
 	r := NewDashboardObjectReconciler(c, scheme, nil)
-	r.NewAPI = func(_ context.Context, ref wazuhv1.WazuhClusterRef) (DashboardObjectsAPI, error) {
+	r.NewAPI = func(_ context.Context, ref wazuhv1.ClusterTargetRef) (DashboardObjectsAPI, error) {
 		api, ok := apis[ref.Name]
 		if !ok {
 			return nil, fmt.Errorf("dashboard of %s not reachable", ref.Name)
@@ -72,7 +72,7 @@ func dashboardObject(source wazuhv1.DashboardObjectSource, clusters ...string) *
 		Spec:       wazuhv1.OpenSearchDashboardObjectSpec{Source: source},
 	}
 	for _, c := range clusters {
-		obj.Spec.ClusterRefs = append(obj.Spec.ClusterRefs, wazuhv1.WazuhClusterRef{Name: c, Namespace: "wazuh"})
+		obj.Spec.ClusterRefs = append(obj.Spec.ClusterRefs, wazuhv1.ClusterTargetRef{WazuhClusterRef: wazuhv1.WazuhClusterRef{Name: c, Namespace: "wazuh"}})
 	}
 	return obj
 }
@@ -245,7 +245,7 @@ func TestDashboardObjectDeletionRemovesObjects(t *testing.T) {
 	}
 
 	apis["c1"] = &fakeDashboardAPI{}
-	r.NewAPI = func(_ context.Context, ref wazuhv1.WazuhClusterRef) (DashboardObjectsAPI, error) {
+	r.NewAPI = func(_ context.Context, ref wazuhv1.ClusterTargetRef) (DashboardObjectsAPI, error) {
 		if ref.Name == "gone" {
 			return nil, fmt.Errorf("WazuhCluster wazuh/gone has no dashboard")
 		}

@@ -102,7 +102,7 @@ func (r *ComponentTemplateReconciler) Reconcile(ctx context.Context, template *w
 	specHash, _ := patch.ComputeSpecHash(template.Spec)
 
 	res := ReconcileMultiCluster(ctx, template.Spec.ClusterRefs, r.ClientFactory, template.Status.ClusterStatuses,
-		func(ctx context.Context, apiClient *api.Client, ref wazuhv1.WazuhClusterRef) (string, error) {
+		func(ctx context.Context, apiClient *api.Client, ref wazuhv1.ClusterTargetRef) (string, error) {
 			templatesAPI := api.NewTemplatesAPI(apiClient)
 			exists, err := templatesAPI.ComponentTemplateExists(ctx, template.Name)
 			if err != nil {

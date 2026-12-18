@@ -82,7 +82,7 @@ func (v *WazuhAgentGroupAssignmentCustomValidator) validate(assignment *WazuhAge
 }
 
 // validateAssignmentClusterRefs requires a non-empty list of fully qualified refs.
-func validateAssignmentClusterRefs(refs []WazuhClusterRef) []string {
+func validateAssignmentClusterRefs(refs []ClusterTargetRef) []string {
 	var errs []string
 	if len(refs) == 0 {
 		errs = append(errs, "spec.clusterRefs: at least one cluster reference is required")

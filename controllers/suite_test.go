@@ -34,6 +34,7 @@ import (
 	gatewayv1alpha2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
+	wazuhv1alpha1 "github.com/MaximeWewer/wazuh-operator/api/v1alpha1"
 	certreconciler "github.com/MaximeWewer/wazuh-operator/internal/certificates/reconciler"
 	"github.com/MaximeWewer/wazuh-operator/internal/monitoring"
 	networkingreconciler "github.com/MaximeWewer/wazuh-operator/internal/networking/reconciler"
@@ -80,6 +81,7 @@ var _ = BeforeSuite(func() {
 	// Add WazuhCluster CRD scheme
 	err = wazuhv1.AddToScheme(scheme.Scheme)
 	Expect(err).NotTo(HaveOccurred())
+	Expect(wazuhv1alpha1.AddToScheme(scheme.Scheme)).To(Succeed())
 
 	// Add Gateway API types to scheme (optional - for GatewayAPI support)
 	_ = gatewayv1.Install(scheme.Scheme)

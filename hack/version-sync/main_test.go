@@ -186,3 +186,26 @@ func TestConsistencyGate(t *testing.T) {
 func itoaMinor(v *versions.Version) string {
 	return fmt.Sprintf("%d.%d", v.Major, v.Minor)
 }
+
+func TestIsSupported(t *testing.T) {
+	tests := []struct {
+		version string
+		want    bool
+	}{
+		{"3.9.0", false},
+		{"4.8.1", false},
+		{"4.9.0", true},
+		{"4.14.11", true},
+		{"5.0.0", false},
+		{"6.1.0", false},
+	}
+	for _, tt := range tests {
+		v, err := versions.ParseVersion(tt.version)
+		if err != nil {
+			t.Fatalf("ParseVersion(%s): %v", tt.version, err)
+		}
+		if got := isSupported(v); got != tt.want {
+			t.Errorf("isSupported(%s) = %v, want %v", tt.version, got, tt.want)
+		}
+	}
+}

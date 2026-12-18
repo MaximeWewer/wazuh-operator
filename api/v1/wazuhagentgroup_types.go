@@ -31,7 +31,7 @@ type WazuhAgentGroupSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// GroupName is the name of the Wazuh agent group.
 	// If empty, defaults to metadata.name.

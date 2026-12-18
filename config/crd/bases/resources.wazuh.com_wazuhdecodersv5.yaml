@@ -1,0 +1,113 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: wazuhdecodersv5.resources.wazuh.com
+spec:
+  group: resources.wazuh.com
+  names:
+    categories:
+    - wazuh5
+    kind: WazuhDecoderV5
+    listKind: WazuhDecoderV5List
+    plural: wazuhdecodersv5
+    shortNames:
+    - wdec5
+    singular: wazuhdecoderv5
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.integrationRef.name
+      name: Integration
+      type: string
+    - jsonPath: .spec.root
+      name: Root
+      type: boolean
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: WazuhDecoderV5 is a decoder of the Wazuh 5 Content Manager. Alpha.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: WazuhDecoderV5Spec is a Wazuh 5 decoder.
+            properties:
+              decoder:
+                description: |-
+                  Decoder is the decoder definition, as in the Wazuh dashboard YAML
+                  editor: name (decoder/<name>/<version>), parents, check, parse|<field>,
+                  normalize, metadata.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              integrationRef:
+                description: IntegrationRef names the integration of the decoder.
+                properties:
+                  name:
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: integrationRef is immutable
+                  rule: self == oldSelf
+              root:
+                description: |-
+                  Root makes this decoder the entry point of every event of the cluster's
+                  custom content. A cluster needs exactly one as soon as it has decoders or KVDBs.
+                type: boolean
+            required:
+            - decoder
+            - integrationRef
+            type: object
+          status:
+            description: ContentV5Status is the state of a resource in the Content
+              Manager.
+            properties:
+              hash:
+                description: |-
+                  Hash of the draft copy after the last write by the operator: another
+                  value means the resource was changed outside the operator.
+                type: string
+              id:
+                description: ID is the id the Content Manager gave the resource.
+                type: string
+              message:
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              phase:
+                description: Phase is Pending, Synced (promoted to the custom space)
+                  or Failed.
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

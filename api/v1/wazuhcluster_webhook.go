@@ -258,6 +258,9 @@ func validateVersion(version string) error {
 	if !versionRegex.MatchString(version) {
 		return fmt.Errorf("version must be in semver format (e.g., 4.9.0)")
 	}
+	if !strings.HasPrefix(version, "4.") {
+		return fmt.Errorf("WazuhCluster deploys Wazuh 4.x only; use the WazuhClusterV5 kind for Wazuh 5")
+	}
 	return nil
 }
 

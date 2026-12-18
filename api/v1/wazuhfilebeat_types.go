@@ -298,13 +298,15 @@ type FilebeatClusterStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:storageversion
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:scope=Namespaced,shortName=wfb
+// +kubebuilder:resource:scope=Namespaced,shortName=wfb,categories=wazuh4
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Alerts",type=boolean,JSONPath=`.spec.alerts.enabled`
 // +kubebuilder:printcolumn:name="Archives",type=boolean,JSONPath=`.spec.archives.enabled`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // WazuhFilebeat is the Schema for the wazuhfilebeats API
+//
+// Wazuh 4.x only: it applies to WazuhCluster resources.
 type WazuhFilebeat struct {
 	metav1.TypeMeta `json:",inline"`
 

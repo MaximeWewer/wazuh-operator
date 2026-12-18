@@ -2,6 +2,21 @@
 
 This document provides a complete reference for all Custom Resource Definitions (CRDs) supported by the Wazuh Operator.
 
+## Wazuh versions
+
+`WazuhCluster` deploys **Wazuh 4.x only** (4.9.0 or later). Wazuh 5 is not an in-place
+upgrade of 4.x: it is deployed through its own [`WazuhClusterV5`](#wazuhclusterv5) kind
+(alpha), and a `WazuhCluster` refuses a 5.x `spec.version`. A `WazuhCluster` and a
+`WazuhClusterV5` cannot share a name in the same namespace.
+
+The CRDs that only work with Wazuh 4.x are in the `wazuh4` category:
+
+```bash
+kubectl get wazuh4 -A   # WazuhCluster, WazuhRule, WazuhDecoder, WazuhCDBList, WazuhFilebeat,
+                        # WazuhIntegration, WazuhActiveResponse, WazuhBackup, WazuhRestore, WazuhCertificate
+kubectl get wc4 -A      # WazuhCluster (also: wc)
+```
+
 ## Cluster references
 
 Resource CRDs reference the WazuhCluster they apply to via either
@@ -11,8 +26,20 @@ references are supported.
 
 | Form | CRDs |
 |------|------|
-| `clusterRefs: [{name, namespace}]` (MinItems=1) | WazuhAgentGroup, WazuhRule, WazuhDecoder, WazuhFilebeat, WazuhIntegration, WazuhCDBList, WazuhActiveResponse, WazuhRole, WazuhUser, OpenSearchUser, OpenSearchRole, OpenSearchRoleMapping, OpenSearchTenant, OpenSearchActionGroup, OpenSearchAuthConfig, OpenSearchISMPolicy, OpenSearchIndexTemplate, OpenSearchComponentTemplate, OpenSearchIndex, OpenSearchSnapshotPolicy, OpenSearchSnapshotRepository, OpenSearchSnapshot, OpenSearchRestore, OpenSearchDashboardObject |
+| `clusterRefs: [{name, namespace}]` (MinItems=1) | WazuhAgentGroup, WazuhRule, WazuhDecoder, WazuhFilebeat, WazuhIntegration, WazuhCDBList, WazuhActiveResponse, WazuhRole, WazuhUser, OpenSearchUser, OpenSearchRole, OpenSearchRoleMapping, OpenSearchTenant, OpenSearchActionGroup, OpenSearchAuthConfig, OpenSearchISMPolicy, OpenSearchIndexTemplate, OpenSearchComponentTemplate, OpenSearchIndex, OpenSearchSnapshotPolicy, OpenSearchSnapshotRepository, OpenSearchSnapshot, OpenSearchRestore, OpenSearchDashboardObject, OpenSearchNotificationChannel, OpenSearchMonitor |
 | `clusterRef: {name, namespace}` | WazuhBackup, WazuhRestore, WazuhCertificate |
+
+The OpenSearch CRDs and the Server API CRDs (WazuhUser, WazuhRole, WazuhAgentGroup,
+WazuhAgentGroupAssignment) accept an optional `kind` in each `clusterRefs` entry:
+`WazuhCluster` (the default) or `WazuhClusterV5`. `spec.files` of a WazuhAgentGroup does
+not support `WazuhClusterV5` yet. The other CRDs reference Wazuh 4 clusters only.
+
+```yaml
+clusterRefs:
+  - name: lab
+    namespace: wazuh
+    kind: WazuhClusterV5
+```
 
 Multi-cluster CRDs report per-target-cluster reconciliation state via
 `status.clusterStatuses[]` (each entry: `name`, `namespace`, `phase`,
@@ -27,6 +54,9 @@ additional cluster when targeting more than one.
 ## Table of Contents
 
 - [WazuhCluster](#wazuhcluster)
+- [WazuhClusterV5](#wazuhclusterv5)
+- [WazuhEnrollmentToken](#wazuhenrollmenttoken)
+- [WazuhBackupV5 and WazuhRestoreV5](#wazuhbackupv5-and-wazuhrestorev5)
 - [OpenSearch Security CRDs](#opensearch-security-crds)
   - [OpenSearchUser](#opensearchuser)
   - [OpenSearchRole](#opensearchrole)
@@ -40,6 +70,9 @@ additional cluster when targeting more than one.
   - [OpenSearchComponentTemplate](#opensearchcomponenttemplate)
   - [OpenSearchISMPolicy](#opensearchismpolicy)
   - [OpenSearchSnapshotPolicy](#opensearchsnapshotpolicy)
+- [OpenSearch Alerting CRDs](#opensearch-alerting-crds)
+  - [OpenSearchNotificationChannel](#opensearchnotificationchannel)
+  - [OpenSearchMonitor](#opensearchmonitor)
 - [OpenSearch Backup CRDs](#opensearch-backup-crds)
   - [OpenSearchSnapshotRepository](#opensearchsnapshotrepository)
   - [OpenSearchSnapshot](#opensearchsnapshot)
@@ -71,13 +104,13 @@ The main CRD for deploying a complete Wazuh stack (Manager, Indexer, Dashboard).
 
 **API Group:** `resources.wazuh.com/v1`
 **Kind:** `WazuhCluster`
-**Short Name:** `wc`
+**Short Names:** `wc`, `wc4` · **Category:** `wazuh4`
 
 ### Spec Fields
 
 | Field              | Type                                      | Required | Default | Description                   |
 | ------------------ | ----------------------------------------- | -------- | ------- | ----------------------------- |
-| `version`          | string                                    | **Yes**  | -       | Wazuh version (format: X.Y.Z) |
+| `version`          | string                                    | **Yes**  | -       | Wazuh 4.x version (format: 4.Y.Z) |
 | `storageClassName` | string                                    | No       | -       | Storage class for all PVCs    |
 | `imagePullSecrets` | []LocalObjectReference                    | No       | -       | Image pull secrets            |
 | `tls`              | [TLSConfig](#tlsconfig)                   | No       | -       | TLS configuration             |
@@ -726,6 +759,479 @@ Configuration for exposing services via Gateway API (HTTPRoute, TCPRoute, UDPRou
 
 ---
 
+## WazuhClusterV5
+
+Deploys a Wazuh 5.x cluster: indexer, manager (master and workers) and dashboard. **Alpha.**
+
+**API Group:** `resources.wazuh.com/v1alpha1`
+**Kind:** `WazuhClusterV5`
+**Short Name:** `wc5` · **Category:** `wazuh5`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `version` | string | required | Wazuh 5.x version (supported: 5.0.0) |
+| `indexer.replicas` | int | 1 | Indexer nodes, all cluster manager eligible |
+| `indexer.storageSize` | string | `10Gi` | Data volume of each node |
+| `indexer.storageClassName` | string | | Overrides `storageClassName` |
+| `indexer.javaOpts` | string | `-Xms1g -Xmx1g` | `OPENSEARCH_JAVA_OPTS` |
+| `indexer.resources`, `image`, `service`, `nodeSelector`, `tolerations`, `affinity` | | | As for `WazuhCluster` |
+| `manager.master.resources`, `storageSize` (`5Gi`), `storageClassName`, `image`, `nodeSelector`, `tolerations`, `affinity` | | | Master node |
+| `manager.workers.replicas` | int | 0 | Worker nodes; same fields as the master |
+| `manager.workers.drainTimeout` | duration | `10m` | Longest wait for a worker leaving with a scale-down to empty its queues |
+| `manager.workers.autoscaling` | object | | HorizontalPodAutoscaler of the workers: `enabled`, `minReplicas`, `maxReplicas`, `targetCPUUtilizationPercentage`, `targetMemoryUtilizationPercentage`, `behavior`; needs `replicas` >= 1 |
+| `manager.legacyAgents` | bool | true | Keep the 4.x agent listener (TCP 1514) open |
+| `manager.vulnerabilityDetection` | bool | true | Vulnerability detection module |
+| `manager.agentsDisconnectionTime` | string | `15m` | Disconnect agents without keepalive after this time |
+| `manager.logFormat` | string | `plain` | `plain`, `json` or `plain,json` |
+| `manager.agentAddresses` | list | | Extra names or IPs agents reach the manager on (load balancer, DNS); added to the agent listener certificate |
+| `manager.agentPurge` | object | | Deletes stale agents on a schedule: `enabled`, `schedule` (`0 3 * * *`), `disconnectedDays` (30), `statuses` (`disconnected`), `dryRun` |
+| `manager.agentsService`, `manager.apiService` | ServiceSpec | | Type, annotations, load balancer IP |
+| `dashboard.enabled` | bool | true | Deploy the dashboard |
+| `dashboard.replicas` | int | 1 | Dashboard pods |
+| `dashboard.resources`, `image`, `service`, `nodeSelector`, `tolerations`, `affinity` | | | As for `WazuhCluster` |
+| `credentialsSecretName` | string | | Existing Secret with the deployment passwords (see below) |
+| `storageClassName` | string | | Storage class of every volume |
+| `imagePullSecrets` | list | | Pull secrets |
+| `monitoring.indexerExporter` | bool | false | Install the OpenSearch prometheus-exporter plugin |
+
+**Passwords.** The 5.0 images read their passwords once, when each component first starts.
+The operator generates them in the `<name>-credentials` Secret, unless
+`credentialsSecretName` names a Secret that holds all of `WAZUH_INDEXER_ADMIN_PASSWORD`,
+`WAZUH_INDEXER_KIBANASERVER_PASSWORD`, `WAZUH_INDEXER_MANAGER_PASSWORD`,
+`WAZUH_MANAGER_API_PASSWORD` and `WAZUH_MANAGER_WUI_PASSWORD`: 12 to 64 characters from
+`A-Z a-z 0-9 . , _ + : @ % ^ = ~ -`, with at least one of each class. The generated Secret
+is kept when the cluster is deleted, like the indexer volumes that hold the password hashes.
+The manager nodes share a cluster key, generated once in `<name>-manager-cluster-key`.
+
+**Rotating a password.** Change it in the credentials Secret. Once the cluster is `Ready`, the
+operator sets the indexer users (`admin`, `kibanaserver`, `wazuh-manager`) through the security
+REST API with the admin certificate, writes the `wazuh-manager` password to the keystore of every
+manager node (all of them must be ready), and sets the Server API users (`wazuh`,
+`wazuh-internal-client`) with `rbac_control`. It then restarts the manager nodes when one of
+their passwords changed, and the dashboard when `kibanaserver` or `wazuh-internal-client` did;
+the indexer keeps running. `<name>-credentials-applied` holds the passwords in use, which the
+operator's own clients read: do not edit it. A `CredentialsRotated` event lists the rotated
+keys; a `CredentialsRotationFailed` event says what failed, and the operator retries.
+
+**Manager.** The operator renders `wazuh-manager.conf` from the spec; it is rewritten on every
+pod start, so edits inside the pod are lost. Services:
+
+| Service | Ports | Pods |
+|---------|-------|------|
+| `<name>-manager-agents` | 1517 (5.x agents), 1514 (4.x agents, with `legacyAgents`) | all manager nodes |
+| `<name>-manager-enrollment` | 1515 (4.x agent enrollment) | master |
+| `<name>-manager-api` | 55000 (Server API) | master |
+| `<name>-manager-cluster` | 1516, headless | all manager nodes |
+
+5.x agents enroll with a token: create a [WazuhEnrollmentToken](#wazuhenrollmenttoken) and
+pass its Secret to the agent as `WAZUH_ENROLLMENT_TOKEN`. 4.x agents enroll on 1515 with the password in the
+`<name>-manager-enrollment` Secret (key `password`); a new value restarts the manager. A 4.x
+agent stays connected to a 5.0 manager, but its events and inventory do not reach the indexer:
+upgrade the agents.
+
+**Certificates.** The operator creates a CA (`<name>-ca`) and the indexer, admin, dashboard
+and manager (`remoted`, `apid`) certificates. A certificate is renewed 30 days before it expires, or when its CA
+changes; the pods using it are then restarted. To sign them with your own CA, create the
+`<name>-ca` Secret with `ca.crt` and `ca.key` (an intermediate CA, PEM) before the cluster; the
+operator keeps it. `manager.agentAddresses` adds names to the agent listener certificate.
+`WazuhCertificate` applies to Wazuh 4 clusters only.
+
+**Pods.** The 5.0 indexer, manager and dashboard images must start as root: their entrypoint reads
+the credentials, then runs the service as its own user. Do not set `runAsNonRoot` on them
+through a policy. The indexer also runs a privileged init container that sets
+`vm.max_map_count`.
+
+**Scaling down the indexer.** The operator removes one node at a time, from the highest
+ordinal. It excludes the node from shard allocation (`cluster.routing.allocation.exclude._name`,
+a persistent setting it owns during the scale-down) and from the voting configuration, waits
+until the node holds no primary and no shard without a started copy elsewhere, then removes
+it, and lifts both exclusions once its pod is gone. `status.indexer.removingNode` and
+`status.indexer.message` show the progress. Indices whose replicas cannot fit on the remaining
+nodes stay yellow; lower their `number_of_replicas` first. An indexer pod is ready only when
+its node sees an elected cluster manager.
+
+**Autoscaling the workers.** `WazuhClusterV5` has a `scale` subresource on
+`spec.manager.workers.replicas`, and the HorizontalPodAutoscaler `<name>-manager-worker` scales
+the cluster rather than the StatefulSet: a scale-down then goes through the drain above. The
+autoscaler writes `replicas`: leave it out of GitOps comparisons. CPU and memory targets need
+metrics-server, and the workers need resource requests.
+
+**Agent purge.** A CronJob `<name>-agent-purge` calls `DELETE /agents` on the Server API
+with the CA of the cluster, as a non-root user with only the CA certificate mounted. With
+`dryRun` it lists the agents it would delete.
+
+**Logs.** The manager rotates, compresses and expires its own logs (`modulesd`), and 5.0 sends
+alerts and archives to the indexer instead of files: the 4.x log rotation CronJob has no
+equivalent here.
+
+**Metrics.** The operator exports the replicas of each component, the cluster status, the
+agent counts and whether the Server API answers, under the same names as for 4.x clusters
+(`wazuh_operator_cluster_ready_replicas`, `wazuh_operator_wazuh_agents_connected`, ...). The
+agent counts refresh every 5 minutes.
+
+**Scaling down the workers.** The operator removes one worker at a time, from the highest
+ordinal, once it holds no queued event (remoted input queue, analysisd router and indexer
+queues, read from `/cluster/{node}/daemons/stats`), or once `drainTimeout` has passed, with a
+`WorkerDrainTimeout` warning event. Its agents reconnect to the other nodes through the agents
+Service and resend what they buffered. `status.manager.workers.removingNode` and `message`
+show the progress.
+
+**Index templates and ISM policies.** `indexer.setup` writes the `setup.yml` of the indexer
+Setup module. `settings` takes its flat keys, such as
+`templates.streams.events.settings.index.number_of_shards`; the supported settings are
+`index.number_of_shards`, `number_of_replicas`, `auto_expand_replicas`, `refresh_interval`,
+`codec` and `translog.durability`. `policies` replaces default ISM policies: the key is the
+policy id, the value the policy JSON, and the operator sets `policies.<id>.custom: true`. Raise
+`last_updated_time` with each policy change. A change restarts the indexer nodes one at a time;
+new values apply to indices created afterwards, and to a data stream at its next rollover. A
+wrong key stops the setup: the indexer log names it.
+
+**Status.** `phase` is `Progressing`, `Ready` or `Failed`; the `Ready` condition explains
+why (`NameConflict`, `CredentialsInvalid`, `UnsupportedVersion`).
+
+```yaml
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhClusterV5
+metadata:
+  name: lab
+  namespace: wazuh
+spec:
+  version: 5.0.0
+  indexer:
+    replicas: 3
+    setup:
+      settings:
+        templates.streams.events.settings.index.number_of_shards: 3
+        templates.streams.events.settings.index.auto_expand_replicas: "0-2"
+  manager:
+    workers:
+      replicas: 2
+  monitoring:
+    indexerExporter: true
+```
+
+---
+
+## WazuhEnrollmentToken
+
+Keeps a Wazuh 5 agent enrollment token in a Secret. **Alpha.**
+
+**API Group:** `resources.wazuh.com/v1alpha1`
+**Kind:** `WazuhEnrollmentToken`
+**Short Name:** `wet` · **Category:** `wazuh5`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `clusterRef.name` | string | required | WazuhClusterV5 that mints the token |
+| `clusterRef.namespace` | string | this namespace | Namespace of the cluster |
+| `address` | string | `<cluster>-manager-agents.<namespace>.svc` | Address agents connect to; must be in the agent listener certificate (see `manager.agentAddresses`) |
+| `ttl` | string | `30d` | Lifetime: a number followed by `d`, `h`, `m` or `s` |
+| `maxUses` | int | 0 | Enrollments allowed; 0 is unlimited |
+| `description` | string | | Shown when listing tokens on the manager |
+| `secretName` | string | this resource's name | Secret that receives the token, key `token` |
+
+The operator mints a new token when a fifth of the lifetime is left, when the spec changes, or
+when the token was revoked or used up on the manager; it then revokes the previous one. The
+token is revoked when the resource is deleted. Agents already enrolled keep working: the token
+only matters for new enrollments.
+
+```yaml
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhEnrollmentToken
+metadata:
+  name: agents
+  namespace: wazuh
+spec:
+  clusterRef:
+    name: lab
+  ttl: 7d
+---
+# In the agent pod
+env:
+  - name: WAZUH_ENROLLMENT_TOKEN
+    valueFrom:
+      secretKeyRef: {name: agents, key: token}
+```
+
+---
+
+## WazuhBackupV5 and WazuhRestoreV5
+
+Back up the manager of a WazuhClusterV5 to object storage, and restore it. **Alpha.** The
+indexer data is backed up with OpenSearch snapshots, and the certificates and passwords are
+Secrets: these kinds cover the manager state only.
+
+**API Group:** `resources.wazuh.com/v1alpha1`
+**Short Names:** `wbk5`, `wrs5` · **Category:** `wazuh5`
+
+### Components
+
+| Field | Default | Files of the master volume |
+|-------|---------|----------------------------|
+| `components.agentKeys` | `true` | `etc/client.keys`, `queue/rids`, `queue/agents-timestamp` |
+| `components.agentDatabase` | `true` | `queue/db/global.db`: agents and their groups |
+| `components.groups` | `true` | `etc/shared`, `multigroups` |
+| `components.customPaths` | | Extra paths under `etc/`, `queue/`, `data/`, `multigroups/` or `api-configuration/` |
+
+### WazuhBackupV5
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `clusterRef.name` | string | required | WazuhClusterV5 of the same namespace |
+| `components` | object | all | See above |
+| `schedule` | string | | Cron expression; without it the backup runs once (again on each spec change) |
+| `suspend` | bool | `false` | Stops scheduling |
+| `retention.maxBackups` | int | | Archives of this backup kept |
+| `retention.maxAge` | string | | Older archives are deleted (`30d`) |
+| `storage` | object | required | Same as `WazuhBackup.spec.storage` (S3, GCS, Azure); `prefix` may use `{{ .ClusterName }}` and `{{ .Namespace }}`, default `<cluster>/<namespace>` |
+| `timeout` | duration | `30m` | Longest run |
+| `image` | object | `backup-tools` | Image with `rclone`, `tar` and `sqlite3` |
+
+A backup Job mounts the master volume read-only on the node of the master (no `exec` into the
+manager, which has no `tar`) and runs as the `wazuh-manager` user. It copies `global.db` online
+with `sqlite3 .backup`; with an image without `sqlite3`, it takes the newest snapshot wazuh-db
+writes under `backup/db` (once a day by default). Archives are named
+`<backup>-<YYYYMMDD-HHMMSS>.tar.gz`; `status.lastBackup` names the last one.
+
+### WazuhRestoreV5
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `clusterRef.name` | string | required | WazuhClusterV5 of the same namespace |
+| `source.backupRef` | string | | WazuhBackupV5 whose storage holds the archive (its cluster may differ) |
+| `source.storage` | object | | Storage, without a WazuhBackupV5; needs `source.archive` |
+| `source.archive` | string | newest | Archive file name; with `backupRef`, the newest archive of that backup by default |
+| `components` | object | all | Parts of the archive to restore |
+| `preRestoreBackup` | bool | `true` | Uploads the current data under `pre-restore/` first |
+| `timeout` | duration | `30m` | Longest restore |
+
+A restore runs once and cannot be changed. It stops the master (`Stopping`), runs the restore
+Job on its volume (`Restoring`), then the master starts again, also when the restore fails
+(`Failed`): the master then keeps its previous data. Workers keep running and receive the agent
+keys from the master. Files of the volume that the archive does not hold stay in place.
+
+```yaml
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhBackupV5
+metadata:
+  name: nightly
+  namespace: wazuh
+spec:
+  clusterRef:
+    name: wazuh5
+  schedule: "0 2 * * *"
+  retention:
+    maxBackups: 7
+  storage:
+    type: s3
+    bucket: wazuh-backups
+    region: eu-west-1
+    credentialsSecret:
+      name: s3-creds
+---
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhRestoreV5
+metadata:
+  name: restore-nightly
+  namespace: wazuh
+spec:
+  clusterRef:
+    name: wazuh5
+  source:
+    backupRef: nightly
+```
+
+---
+
+## Wazuh 5 detection content
+
+Wazuh 5 keeps custom detection content in the indexer's Content Manager, not in files on the
+manager. The operator writes it to the draft space, then promotes draft to test and test to
+custom; the manager loads the custom space within a minute or two. Rules run in the indexer and
+produce findings only once a Security Analytics detector uses them: create detectors in the
+Wazuh dashboard.
+
+| Kind | Short name | Content |
+| --- | --- | --- |
+| `WazuhIntegrationV5` | `wint5` | Container of the content of one log source; names a `WazuhClusterV5` |
+| `WazuhDecoderV5` | `wdec5` | Decoder, as written in the dashboard YAML editor |
+| `WazuhKVDB` | `wkvdb` | Key-value database, the successor of CDB lists |
+| `WazuhRuleV5` | `wrule5` | Sigma-like rule |
+
+`WazuhIntegrationV5` is not the Wazuh 4 `WazuhIntegration` (integratord script). Decoders, KVDBs
+and rules name their integration with `integrationRef`, in the same namespace; it cannot change.
+
+| Field | Kind | Default | Description |
+| --- | --- | --- | --- |
+| `clusterRef` | integration | | The `WazuhClusterV5` (`name`, optional `namespace`) |
+| `title` | integration, KVDB | object name | Name in the Content Manager, unique per kind in the cluster; immutable on integrations |
+| `category` | integration | `other` | Log source category |
+| `enabled` | integration, KVDB | `true` | |
+| `author`, `description`, `documentation`, `references` | integration, KVDB | `wazuh-operator` author | Metadata |
+| `root` | decoder | `false` | Entry point of every event of the custom space: exactly one per cluster as soon as it has decoders or KVDBs |
+| `decoder` | decoder | | `name` (`decoder/<name>/<version>`), `parents`, `check`, `parse\|<field>`, `normalize`, `metadata` |
+| `content` | KVDB | | The whole key-value map |
+| `rule` | rule | | `metadata.title` (unique), `detection`, `level`, `status`, `logsource`, `mitre`, `compliance`. `logsource.product` defaults to the integration title, `enabled` to `true` |
+
+The status gives `phase` (`Pending`, `Synced` once promoted to the custom space, `Failed`),
+`message`, and the `id` the Content Manager gave the resource.
+
+**Ownership.** All the content of a cluster is handled in one pass: integrations, KVDBs,
+decoders, rules, then one promotion. Promotions move a whole space: drafts left in the dashboard
+are promoted with the operator's content. A resource changed outside the operator is rewritten
+from its object within 5 minutes; a resource with the same name that already exists is taken
+over. Deleting an object deletes the resource, children before their integration.
+
+```yaml
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhIntegrationV5
+metadata:
+  name: custom-core
+  namespace: wazuh
+spec:
+  clusterRef:
+    name: wazuh5
+  category: unclassified
+---
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhDecoderV5
+metadata:
+  name: core-wazuh-message
+  namespace: wazuh
+spec:
+  integrationRef:
+    name: custom-core
+  root: true
+  decoder:
+    name: decoder/core-wazuh-message/0
+    metadata: {title: Wazuh message decoder, author: ops}
+    normalize:
+      - map:
+          - _tmp_json: parse_json($event.original)
+---
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhIntegrationV5
+metadata:
+  name: myapp
+  namespace: wazuh
+spec:
+  clusterRef:
+    name: wazuh5
+---
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhDecoderV5
+metadata:
+  name: myapp
+  namespace: wazuh
+spec:
+  integrationRef:
+    name: myapp
+  decoder:
+    name: decoder/myapp/0
+    parents: [decoder/core-wazuh-message/0]
+    metadata: {title: myapp decoder, author: ops}
+    check:
+      - event.original: starts_with(MYAPP)
+    parse|event.original:
+      - "MYAPP <user.name> <message>"
+    normalize:
+      - map:
+          - event.category: [authentication]
+---
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhRuleV5
+metadata:
+  name: myapp-login
+  namespace: wazuh
+spec:
+  integrationRef:
+    name: myapp
+  rule:
+    metadata: {title: myapp login, author: ops}
+    level: low
+    detection:
+      selection:
+        event.category: authentication
+      condition: selection
+```
+
+Wazuh 4 custom integrations (Slack, PagerDuty, scripts) and active responses are gone from the
+manager. Wazuh 5 replaces them with indexer Notifications channels and Alerting monitors on the
+`wazuh-findings-v5-*` indices; the operator does not manage them yet.
+
+---
+
+## WazuhMigration
+
+Moves the agents of a Wazuh 4.14 `WazuhCluster` to a `WazuhClusterV5`, with the official
+`wazuh-migrate-identity.py`: agent ids, names and keys, groups with their `agent.conf` and files,
+and optionally the API users, roles and policies, and the enrollment password. The agents then
+connect to Wazuh 5 on port 1514 with their 4.14 key, without enrolling again. Short name `wmig`.
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `source.name` | | The 4.14 `WazuhCluster`, in the namespace of the `WazuhMigration` |
+| `target.name`, `target.namespace` | namespace of the migration | The `WazuhClusterV5`; it must be `Ready` |
+| `withRBAC` | `false` | Carry the API users, roles and policies (password hashes) |
+| `withPassword` | `false` | Carry the enrollment password |
+| `dryRun` | `false` | Report what the import would do, change nothing, start the source again |
+| `script.url` | script of the target version on GitHub | Where the export pod downloads the script from |
+| `script.configMapRef` | | ConfigMap key holding the script, for clusters without access to GitHub |
+
+The spec cannot change. The status gives `phase`, `message` and the end of the tool output.
+
+**Steps.**
+
+1. `StoppingSource`: the source gets the `resources.wazuh.com/managers-stopped-by` annotation, and
+   its managers scale to zero. The volumes stay.
+2. `Exporting`: a pod running the 4.14 manager image reads the master volume read-only and writes
+   the bundle. The bundle holds agent keys and password hashes. It only exists in that pod, in the
+   operator's memory, and in `/tmp` of the Wazuh 5 master during the import.
+3. `Importing`: the bundle is imported in the Wazuh 5 master through its local API.
+4. `Restarting`: the Wazuh 5 master restarts with a 120 s grace period, so that it saves the group
+   memberships. With `withRBAC`, the `wazuh` and `wazuh-internal-client` passwords are then set
+   back to the cluster's: the import carries the 4.14 ones.
+5. `Checking`: the tool compares the target with the bundle; `Completed` when they match.
+
+An import cut short leaves the migration `Failed`: it is not run twice on its own. The 4.14
+managers stay stopped until the `WazuhMigration` is deleted: delete it to go back to 4.14, or delete
+the source `WazuhCluster` once the agents run on Wazuh 5.
+
+```yaml
+apiVersion: resources.wazuh.com/v1alpha1
+kind: WazuhMigration
+metadata:
+  name: to-wazuh5
+  namespace: wazuh        # namespace of the 4.14 cluster
+spec:
+  source:
+    name: wazuh
+  target:
+    name: wazuh5
+    namespace: wazuh5
+  withRBAC: true
+  dryRun: true            # first run; then create one without it
+```
+
+**Order.** Deploy the `WazuhClusterV5`, run a dry run and read its output, run the migration, then
+point the agents to the Wazuh 5 agent Service (`<cluster>-manager-agents`, port 1514), for
+instance by changing the DNS record they use. Agents can then be upgraded to 5.0 and enrolled with
+a `WazuhEnrollmentToken`. Keep agents from enrolling on Wazuh 5 before the import: they would take
+ids the import needs.
+
+**Not migrated.** Manager configuration (`ossec.conf`), rules, decoders and CDB lists (rewrite them
+as `WazuhRuleV5`, `WazuhDecoderV5`, `WazuhKVDB`), integrations and active responses, indexer users
+and roles, dashboard objects, agent inventory and scan results (agents send them again), and the
+4.x agent labels, which 5.0 ignores. The rootcheck files of the 4.x `default` group are not in the
+5.0 one: the tool output lists them.
+
+**Alerts.** The Wazuh 5 indexer does not read 4.14 indices. Copy them with a reindex from remote
+from the 4.14 indexer, as in the [migration guide](https://documentation.wazuh.com/current/migration-guide/docker-kubernetes-deployments.html):
+allow the 4.14 indexer in `reindex.remote.allowlist`, trust its CA, then reindex
+`wazuh-alerts-4.x-*` into `restored-` indices.
+
+---
+
 ## OpenSearch Security CRDs
 
 ### OpenSearchUser
@@ -1320,6 +1826,87 @@ Manages snapshot/backup policies.
 | `creation`       | SnapshotCreation      | **Yes**  | -       | Creation schedule |
 | `deletion`       | SnapshotDeletion      | No       | -       | Retention policy  |
 | `notification`   | SnapshotNotification  | No       | -       | Notifications     |
+
+---
+
+## OpenSearch Alerting CRDs
+
+Channels and monitors work on Wazuh 4 and Wazuh 5 clusters (`kind: WazuhClusterV5` in
+`clusterRefs`). On Wazuh 5 they replace the manager integrations and active responses of 4.x.
+
+### OpenSearchNotificationChannel
+
+A channel of the Notifications plugin. **Short Name:** `oschannel`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `clusterRefs` | []ClusterTargetRef | required | Clusters that get the channel |
+| `channelID` | string | resource name | Channel id, the `destination_id` of monitor actions; immutable |
+| `displayName` | string | resource name | Name shown in the dashboard |
+| `description` | string | | |
+| `enabled` | bool | `true` | |
+| `type` | string | required | `slack`, `chime`, `microsoft_teams`, `mattermost`, `webhook`, `email`, `sns`, `smtp_account`, `ses_account`, `email_group` or, on Wazuh 5, `active_response` |
+| `config` | object | | The object of the type, as the Notifications API takes it |
+| `urlSecretRef` | SecretKeySelector | | Sets `config.url` from a Secret, for webhook URLs that carry a token |
+
+The indexer checks the configuration: a Slack URL outside `hooks.slack.com/services/`, for
+example, leaves the channel `Failed` with the indexer's message. Deleting the resource deletes
+the channel.
+
+```yaml
+apiVersion: resources.wazuh.com/v1
+kind: OpenSearchNotificationChannel
+metadata:
+  name: block-ip
+spec:
+  clusterRefs: [{name: lab, namespace: wazuh, kind: WazuhClusterV5}]
+  type: active_response
+  config: {type: stateless, executable: firewall-drop, location: local}
+```
+
+### OpenSearchMonitor
+
+A monitor of the Alerting plugin. **Short Name:** `osmonitor`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `clusterRefs` | []ClusterTargetRef | required | Clusters that get the monitor |
+| `monitorName` | string | resource name | Monitor name on the cluster; immutable. The operator owns the monitors of that name |
+| `monitor` | object | required | The monitor as `POST _plugins/_alerting/monitors` takes it; `name` is set to `monitorName` and `type` defaults to `monitor` |
+
+The Alerting plugin gives monitors their ids, so the operator finds a monitor by its name and
+updates it in place; another monitor of the same name is deleted. On Wazuh 5, an Active Response
+monitor has `monitor_type: active_response_monitor`, reads `wazuh-findings-v5-*`, runs at most
+every minute with an interval schedule, uses a document-level trigger and `per_alert` actions
+whose `destination_id` is an `active_response` channel:
+
+```yaml
+apiVersion: resources.wazuh.com/v1
+kind: OpenSearchMonitor
+metadata:
+  name: web-attack-ar
+spec:
+  clusterRefs: [{name: lab, namespace: wazuh, kind: WazuhClusterV5}]
+  monitor:
+    monitor_type: active_response_monitor
+    enabled: true
+    schedule: {period: {interval: 1, unit: MINUTES}}
+    inputs:
+    - doc_level_input:
+        indices: [wazuh-findings-v5-applications]
+        queries:
+        - {id: xss, name: xss, query: "wazuh.rule.title:*scripting*", tags: []}
+    triggers:
+    - document_level_trigger:
+        name: xss
+        severity: "1"
+        condition: {script: {source: "query[name=xss]", lang: painless}}
+        actions:
+        - name: block
+          destination_id: block-ip
+          message_template: {source: "{{ctx.monitor.name}}"}
+          action_execution_policy: {action_execution_scope: {per_alert: {actionable_alerts: [DEDUPED, NEW]}}}
+```
 
 ---
 

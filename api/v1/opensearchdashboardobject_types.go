@@ -29,7 +29,7 @@ type OpenSearchDashboardObjectSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=namespace
-	ClusterRefs []WazuhClusterRef `json:"clusterRefs"`
+	ClusterRefs []ClusterTargetRef `json:"clusterRefs"`
 
 	// Tenant is the OpenSearch Dashboards tenant the objects are imported into: "global"
 	// (shared, the default), "private" (the operator admin user's private tenant) or the

@@ -25,48 +25,67 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	"github.com/MaximeWewer/wazuh-operator/internal/adapters"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/clustertarget"
 	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
 	"github.com/MaximeWewer/wazuh-operator/pkg/dns"
 )
 
-// buildWazuhAPIClient builds a Wazuh Manager API client for the given cluster.
-// Shared by the RBAC reconcilers; mirrors AgentGroupReconciler.buildAPIClient.
-func buildWazuhAPIClient(ctx context.Context, c client.Client, cluster *wazuhv1.WazuhCluster) (*adapters.WazuhAPIAdapter, error) {
-	masterServiceName := cluster.Name + "-manager-master"
-	baseURL := fmt.Sprintf("https://%s:%d",
-		dns.ServiceFQDN(masterServiceName, cluster.Namespace), constants.PortManagerAPI)
+// wazuhAPIBaseURL is the Wazuh Manager API URL of a cluster: its master service.
+func wazuhAPIBaseURL(t *clustertarget.Target) string {
+	if t.APIURL != "" {
+		return t.APIURL
+	}
+	return fmt.Sprintf("https://%s:%d",
+		dns.ServiceFQDN(t.Name+"-manager-master", t.Namespace), constants.PortManagerAPI)
+}
 
-	username, password, err := getWazuhAPICredentials(ctx, c, cluster)
+// buildWazuhAPIClient builds a Wazuh Manager API client for the given cluster.
+func buildWazuhAPIClient(ctx context.Context, c client.Client, t *clustertarget.Target) (*adapters.WazuhAPIAdapter, error) {
+	username, password, err := getWazuhAPICredentials(ctx, c, t)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get Wazuh API credentials: %w", err)
 	}
 
-	return adapters.SharedWazuhAPIAdapter(adapters.WazuhAPIConfig{
-		BaseURL:  baseURL,
+	cfg := adapters.WazuhAPIConfig{
+		BaseURL:  wazuhAPIBaseURL(t),
 		Username: username,
 		Password: password,
 		Insecure: true,
-	}), nil
+	}
+	if t.APICARef != nil {
+		ca, err := t.ReadSecretKey(ctx, c, *t.APICARef)
+		if err != nil {
+			return nil, fmt.Errorf("server API CA: %w", err)
+		}
+		cfg.CACert, cfg.Insecure = ca, false
+	}
+	return adapters.SharedWazuhAPIAdapter(cfg), nil
 }
 
 // getWazuhAPICredentials resolves the Wazuh API credentials for the cluster,
-// preferring an explicit Manager.APICredentials secret and falling back to the
+// preferring an explicit API credentials secret and falling back to the
 // operator-managed default API credentials secret.
-func getWazuhAPICredentials(ctx context.Context, c client.Client, cluster *wazuhv1.WazuhCluster) (string, string, error) {
-	if cluster.Spec.Manager != nil && cluster.Spec.Manager.APICredentials != nil {
-		secretName := cluster.Spec.Manager.APICredentials.GetSecretName()
+func getWazuhAPICredentials(ctx context.Context, c client.Client, t *clustertarget.Target) (string, string, error) {
+	if t.APIPasswordRef != nil {
+		password, err := t.ReadSecretKey(ctx, c, *t.APIPasswordRef)
+		if err != nil {
+			return "", "", err
+		}
+		return t.APIUsername, string(password), nil
+	}
+	if t.APICredentials != nil {
+		secretName := t.APICredentials.GetSecretName()
 		if secretName != "" {
 			secret := &corev1.Secret{}
-			if err := c.Get(ctx, types.NamespacedName{Name: secretName, Namespace: cluster.Namespace}, secret); err != nil {
+			if err := c.Get(ctx, types.NamespacedName{Name: secretName, Namespace: t.Namespace}, secret); err != nil {
 				return "", "", fmt.Errorf("failed to get API credentials secret: %w", err)
 			}
-			usernameKey := cluster.Spec.Manager.APICredentials.UsernameKey
+			usernameKey := t.APICredentials.UsernameKey
 			if usernameKey == "" {
 				usernameKey = "username"
 			}
-			passwordKey := cluster.Spec.Manager.APICredentials.PasswordKey
+			passwordKey := t.APICredentials.PasswordKey
 			if passwordKey == "" {
 				passwordKey = "password"
 			}
@@ -74,9 +93,9 @@ func getWazuhAPICredentials(ctx context.Context, c client.Client, cluster *wazuh
 		}
 	}
 
-	defaultSecretName := constants.APICredentialsName(cluster.Name)
+	defaultSecretName := constants.APICredentialsName(t.Name)
 	secret := &corev1.Secret{}
-	if err := c.Get(ctx, types.NamespacedName{Name: defaultSecretName, Namespace: cluster.Namespace}, secret); err != nil {
+	if err := c.Get(ctx, types.NamespacedName{Name: defaultSecretName, Namespace: t.Namespace}, secret); err != nil {
 		if errors.IsNotFound(err) {
 			return constants.DefaultWazuhAPIUsername, "wazuh", nil
 		}
@@ -84,4 +103,10 @@ func getWazuhAPICredentials(ctx context.Context, c client.Client, cluster *wazuh
 	}
 
 	return string(secret.Data[constants.SecretKeyAPIUsername]), string(secret.Data[constants.SecretKeyAPIPassword]), nil
+}
+
+// NewWazuhAPIClient builds a Server API client for a cluster target, with the
+// credentials and CA its kind uses.
+func NewWazuhAPIClient(ctx context.Context, c client.Client, t *clustertarget.Target) (*adapters.WazuhAPIAdapter, error) {
+	return buildWazuhAPIClient(ctx, c, t)
 }

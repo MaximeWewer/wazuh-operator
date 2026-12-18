@@ -9,6 +9,8 @@ metadata:
 spec:
   group: resources.wazuh.com
   names:
+    categories:
+    - wazuh4
     kind: WazuhIntegration
     listKind: WazuhIntegrationList
     plural: wazuhintegrations
@@ -33,7 +35,10 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: WazuhIntegration is the Schema for the wazuhintegrations API.
+        description: |-
+          WazuhIntegration is the Schema for the wazuhintegrations API.
+
+          Wazuh 4.x only: it applies to WazuhCluster resources.
         properties:
           apiVersion:
             description: |-

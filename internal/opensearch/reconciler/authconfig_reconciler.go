@@ -34,6 +34,7 @@ import (
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
 	"github.com/MaximeWewer/wazuh-operator/internal/opensearch/config"
 	"github.com/MaximeWewer/wazuh-operator/internal/opensearch/security"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/clustertarget"
 	"github.com/MaximeWewer/wazuh-operator/internal/telemetry"
 	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
 )
@@ -91,7 +92,7 @@ func (r *AuthConfigReconciler) Reconcile(ctx context.Context, authConfig *wazuhv
 			break
 		}
 		if verr := config.NewAuthConfigBuilder(&authConfig.Spec).
-			WithWazuhVersion(r.clusterWazuhVersion(ctx, ref.Name, ref.Namespace)).
+			WithWazuhVersion(r.clusterWazuhVersion(ctx, ref)).
 			ValidateMultiAuthJWTSupported(); verr != nil {
 			err = fmt.Errorf("cluster %s/%s: %w", ref.Namespace, ref.Name, verr)
 		}
@@ -123,18 +124,25 @@ func (r *AuthConfigReconciler) Reconcile(ctx context.Context, authConfig *wazuhv
 	newStatuses := make([]wazuhv1.OpenSearchClusterStatus, 0, len(authConfig.Spec.ClusterRefs))
 	for _, ref := range authConfig.Spec.ClusterRefs {
 		st := wazuhv1.OpenSearchClusterStatus{Name: ref.Name, Namespace: ref.Namespace}
-		r.cleanupLegacyConfigMaps(ctx, ref.Name, ref.Namespace)
+		v5 := ref.ClusterKind() == wazuhv1.ClusterKindWazuhClusterV5
+		if !v5 {
+			r.cleanupLegacyConfigMaps(ctx, ref.Name, ref.Namespace)
+		}
 
 		// Resolve the target cluster's Wazuh version (best effort) to route JWKS-based
 		// JWT auth to the authenticator its OpenSearch version supports.
-		cfgBuilder := config.NewAuthConfigBuilder(&authConfig.Spec).WithWazuhVersion(r.clusterWazuhVersion(ctx, ref.Name, ref.Namespace))
+		cfgBuilder := config.NewAuthConfigBuilder(&authConfig.Spec).WithWazuhVersion(r.clusterWazuhVersion(ctx, ref))
 		for k, v := range secrets {
 			cfgBuilder.WithSecret(k, v)
 		}
 		securityConfigYML := cfgBuilder.BuildSecurityConfig()
 
 		if r.SecurityAdminExecutor != nil {
-			if err := r.SecurityAdminExecutor.ApplySecurityConfig(ctx, ref.Name, ref.Namespace, securityConfigYML); err != nil {
+			apply := r.SecurityAdminExecutor.ApplySecurityConfig
+			if v5 {
+				apply = r.SecurityAdminExecutor.ApplySecurityConfigV5
+			}
+			if err := apply(ctx, ref.Name, ref.Namespace, securityConfigYML); err != nil {
 				log.Error(err, "Failed to apply security config via securityadmin.sh on cluster",
 					"cluster", ref.Name, "clusterNamespace", ref.Namespace)
 				st.Phase = wazuhv1.OpenSearchResourcePhasePending
@@ -182,14 +190,14 @@ func (r *AuthConfigReconciler) Reconcile(ctx context.Context, authConfig *wazuhv
 // clusterWazuhVersion returns the target WazuhCluster's version, or "" if it cannot be
 // resolved. Best effort: a missing version simply makes the auth builder fall back to the
 // version-agnostic routing (JWKS via the openid authenticator).
-func (r *AuthConfigReconciler) clusterWazuhVersion(ctx context.Context, name, namespace string) string {
-	cluster := &wazuhv1.WazuhCluster{}
-	if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, cluster); err != nil {
+func (r *AuthConfigReconciler) clusterWazuhVersion(ctx context.Context, ref wazuhv1.ClusterTargetRef) string {
+	cluster, err := clustertarget.Resolve(ctx, r.Client, ref)
+	if err != nil {
 		logf.FromContext(ctx).V(1).Info("Could not resolve target cluster version for auth routing",
-			"cluster", name, "namespace", namespace, "err", err)
+			"cluster", ref.Name, "namespace", ref.Namespace, "err", err)
 		return ""
 	}
-	return cluster.Spec.Version
+	return cluster.Version
 }
 
 // recordEvent emits an event if the recorder is available

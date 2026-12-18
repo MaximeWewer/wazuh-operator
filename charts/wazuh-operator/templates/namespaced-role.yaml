@@ -33,6 +33,7 @@ rules:
   resources:
   - pods
   verbs:
+  - create
   - delete
   - get
   - list
@@ -191,6 +192,15 @@ rules:
   - wazuhagentgroupassignments
   - wazuhcdblists
   - wazuhclusters
+  - wazuhclustersv5
+  - wazuhenrollmenttokens
+  - wazuhbackupsv5
+  - wazuhrestoresv5
+  - wazuhmigrations
+  - wazuhintegrationsv5
+  - wazuhdecodersv5
+  - wazuhrulesv5
+  - wazuhkvdbs
   - wazuhcertificates
   - wazuhdecoders
   - wazuhfilebeats
@@ -208,6 +218,8 @@ rules:
   - opensearchroles
   - opensearchsnapshotpolicies
   - opensearchdashboardobjects
+  - opensearchmonitors
+  - opensearchnotificationchannels
   - opensearchtenants
   - opensearchusers
   - opensearchsnapshots
@@ -231,6 +243,15 @@ rules:
   - wazuhagentgroupassignments/finalizers
   - wazuhcdblists/finalizers
   - wazuhclusters/finalizers
+  - wazuhclustersv5/finalizers
+  - wazuhenrollmenttokens/finalizers
+  - wazuhbackupsv5/finalizers
+  - wazuhrestoresv5/finalizers
+  - wazuhmigrations/finalizers
+  - wazuhintegrationsv5/finalizers
+  - wazuhdecodersv5/finalizers
+  - wazuhrulesv5/finalizers
+  - wazuhkvdbs/finalizers
   - wazuhcertificates/finalizers
   - wazuhdecoders/finalizers
   - wazuhfilebeats/finalizers
@@ -248,6 +269,8 @@ rules:
   - opensearchroles/finalizers
   - opensearchsnapshotpolicies/finalizers
   - opensearchdashboardobjects/finalizers
+  - opensearchmonitors/finalizers
+  - opensearchnotificationchannels/finalizers
   - opensearchtenants/finalizers
   - opensearchusers/finalizers
   - opensearchsnapshots/finalizers
@@ -265,6 +288,15 @@ rules:
   - wazuhagentgroupassignments/status
   - wazuhcdblists/status
   - wazuhclusters/status
+  - wazuhclustersv5/status
+  - wazuhenrollmenttokens/status
+  - wazuhbackupsv5/status
+  - wazuhrestoresv5/status
+  - wazuhmigrations/status
+  - wazuhintegrationsv5/status
+  - wazuhdecodersv5/status
+  - wazuhrulesv5/status
+  - wazuhkvdbs/status
   - wazuhcertificates/status
   - wazuhdecoders/status
   - wazuhfilebeats/status
@@ -282,6 +314,8 @@ rules:
   - opensearchroles/status
   - opensearchsnapshotpolicies/status
   - opensearchdashboardobjects/status
+  - opensearchmonitors/status
+  - opensearchnotificationchannels/status
   - opensearchtenants/status
   - opensearchusers/status
   - opensearchsnapshots/status

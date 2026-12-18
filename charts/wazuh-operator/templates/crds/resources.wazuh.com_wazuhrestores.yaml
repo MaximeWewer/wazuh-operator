@@ -9,6 +9,8 @@ metadata:
 spec:
   group: resources.wazuh.com
   names:
+    categories:
+    - wazuh4
     kind: WazuhRestore
     listKind: WazuhRestoreList
     plural: wazuhrestores
@@ -33,8 +35,10 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: WazuhRestore is the Schema for restoring Wazuh Manager data from
-          backups
+        description: |-
+          WazuhRestore is the Schema for restoring Wazuh Manager data from backups
+
+          Wazuh 4.x only: it applies to WazuhCluster resources.
         properties:
           apiVersion:
             description: |-

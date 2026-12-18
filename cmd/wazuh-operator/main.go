@@ -50,6 +50,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
+	wazuhv1alpha1 "github.com/MaximeWewer/wazuh-operator/api/v1alpha1"
 	"github.com/MaximeWewer/wazuh-operator/controllers"
 	"github.com/MaximeWewer/wazuh-operator/internal/health"
 	"github.com/MaximeWewer/wazuh-operator/internal/metrics"
@@ -59,6 +60,7 @@ import (
 	networkingreconciler "github.com/MaximeWewer/wazuh-operator/internal/networking/reconciler"
 	opensearchreconciler "github.com/MaximeWewer/wazuh-operator/internal/opensearch/reconciler"
 	"github.com/MaximeWewer/wazuh-operator/internal/opensearch/security"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/podexec"
 	"github.com/MaximeWewer/wazuh-operator/internal/telemetry"
 	"github.com/MaximeWewer/wazuh-operator/internal/wazuh/drain"
 	wazuhreconciler "github.com/MaximeWewer/wazuh-operator/internal/wazuh/reconciler"
@@ -78,6 +80,7 @@ func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 
 	utilruntime.Must(wazuhv1.AddToScheme(scheme))
+	utilruntime.Must(wazuhv1alpha1.AddToScheme(scheme))
 
 	// Register Prometheus Operator types
 	utilruntime.Must(monitoringv1.AddToScheme(scheme))
@@ -360,6 +363,43 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := (&controllers.WazuhEnrollmentTokenReconciler{
+		Client:   mgr.GetClient(),
+		Recorder: mgr.GetEventRecorderFor("wazuhenrollmenttoken-controller"),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "WazuhEnrollmentToken")
+		os.Exit(1)
+	}
+	for name, rec := range map[string]interface{ SetupWithManager(ctrl.Manager) error }{
+		"WazuhBackupV5": &controllers.WazuhBackupV5Reconciler{
+			Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Recorder: mgr.GetEventRecorderFor("wazuhbackupv5-controller"),
+		},
+		"WazuhRestoreV5": &controllers.WazuhRestoreV5Reconciler{
+			Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Recorder: mgr.GetEventRecorderFor("wazuhrestorev5-controller"),
+		},
+		"WazuhMigration": &controllers.WazuhMigrationReconciler{
+			Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Recorder: mgr.GetEventRecorderFor("wazuhmigration-controller"),
+			Exec: &podexec.SPDY{Config: mgr.GetConfig(), Clientset: k8sClientset},
+		},
+		"WazuhContentV5": &controllers.WazuhContentV5Reconciler{
+			Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Recorder: mgr.GetEventRecorderFor("wazuhcontentv5-controller"),
+		},
+	} {
+		if err := rec.SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", name)
+			os.Exit(1)
+		}
+	}
+	if err := (&controllers.WazuhClusterV5Reconciler{
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Recorder: mgr.GetEventRecorderFor("wazuhclusterv5-controller"),
+		Exec:     &podexec.SPDY{Config: mgr.GetConfig(), Clientset: k8sClientset},
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "WazuhClusterV5")
+		os.Exit(1)
+	}
+
 	// Wazuh Controllers (reuse shared rule/decoder reconcilers created above)
 	if err := (&controllers.WazuhRuleReconciler{
 		Client:         mgr.GetClient(),
@@ -500,6 +540,16 @@ func main() {
 			WithClientFactory(osClientFactory),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "OpenSearchActionGroup")
+		os.Exit(1)
+	}
+	if err := controllers.NewOpenSearchNotificationChannelReconciler(mgr.GetClient(),
+		mgr.GetEventRecorderFor("opensearchnotificationchannel-controller"), osClientFactory).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "OpenSearchNotificationChannel")
+		os.Exit(1)
+	}
+	if err := controllers.NewOpenSearchMonitorReconciler(mgr.GetClient(),
+		mgr.GetEventRecorderFor("opensearchmonitor-controller"), osClientFactory).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "OpenSearchMonitor")
 		os.Exit(1)
 	}
 	if err := (&controllers.OpenSearchTenantReconciler{

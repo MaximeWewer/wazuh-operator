@@ -1,0 +1,229 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: opensearchnotificationchannels.resources.wazuh.com
+spec:
+  group: resources.wazuh.com
+  names:
+    kind: OpenSearchNotificationChannel
+    listKind: OpenSearchNotificationChannelList
+    plural: opensearchnotificationchannels
+    shortNames:
+    - oschannel
+    singular: opensearchnotificationchannel
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.type
+      name: Type
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          OpenSearchNotificationChannel is a channel of the Notifications plugin:
+          Slack, webhook, email, or a Wazuh 5 active response.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: OpenSearchNotificationChannelSpec is a channel of the Notifications
+              plugin.
+            properties:
+              channelID:
+                description: |-
+                  ChannelID is the channel id that monitor actions reference
+                  (destination_id); the resource name when empty.
+                maxLength: 128
+                pattern: ^[A-Za-z0-9_-]+$
+                type: string
+                x-kubernetes-validations:
+                - message: channelID is immutable
+                  rule: self == oldSelf
+              clusterRefs:
+                description: ClusterRefs lists the clusters that get the channel.
+                items:
+                  description: |-
+                    ClusterTargetRef references the cluster a shared CRD applies to: a WazuhCluster
+                    (Wazuh 4) or a WazuhClusterV5 (Wazuh 5).
+                  properties:
+                    kind:
+                      description: Kind of the cluster resource. Empty means WazuhCluster.
+                      enum:
+                      - WazuhCluster
+                      - WazuhClusterV5
+                      type: string
+                    name:
+                      description: Name of the WazuhCluster resource
+                      minLength: 1
+                      type: string
+                    namespace:
+                      description: Namespace of the WazuhCluster resource
+                      minLength: 1
+                      type: string
+                  required:
+                  - name
+                  - namespace
+                  type: object
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                - namespace
+                x-kubernetes-list-type: map
+              config:
+                description: |-
+                  Config is the object of the type, as the Notifications API takes it,
+                  such as {"url": "..."} for slack or {"type": "stateless",
+                  "executable": "firewall-drop", "location": "local"} for active_response.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              description:
+                type: string
+              displayName:
+                description: DisplayName is the channel name shown in the dashboard;
+                  the resource name when empty.
+                type: string
+              enabled:
+                default: true
+                type: boolean
+              type:
+                description: |-
+                  Type is the channel type. active_response writes execution requests for
+                  the Wazuh 5 manager to the wazuh-active-responses data stream.
+                enum:
+                - slack
+                - chime
+                - microsoft_teams
+                - mattermost
+                - webhook
+                - email
+                - sns
+                - smtp_account
+                - ses_account
+                - email_group
+                - active_response
+                type: string
+              urlSecretRef:
+                description: URLSecretRef sets config.url from a Secret, for webhook
+                  URLs that carry a token.
+                properties:
+                  key:
+                    description: The key of the secret to select from.  Must be a
+                      valid secret key.
+                    type: string
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                  optional:
+                    description: Specify whether the Secret or its key must be defined
+                    type: boolean
+                required:
+                - key
+                type: object
+                x-kubernetes-map-type: atomic
+            required:
+            - clusterRefs
+            - type
+            type: object
+            x-kubernetes-validations:
+            - message: urlSecretRef applies to slack, chime, microsoft_teams, mattermost
+                and webhook channels
+              rule: '!has(self.urlSecretRef) || self.type in [''slack'', ''chime'',
+                ''microsoft_teams'', ''mattermost'', ''webhook'']'
+          status:
+            description: OpenSearchAlertingStatus is the status of a notification
+              channel or a monitor.
+            properties:
+              clusterStatuses:
+                description: ClusterStatuses reports each target cluster.
+                items:
+                  description: |-
+                    OpenSearchClusterStatus reports the reconciliation state for one target
+                    OpenSearch cluster of a multi-cluster CR (User, Role, Tenant, etc.).
+                    The aggregate Status.Phase reflects the worst case across entries.
+                  properties:
+                    lastAppliedHash:
+                      description: LastAppliedHash is the hash of the last spec applied
+                        to this cluster
+                      type: string
+                    lastSyncTime:
+                      description: LastSyncTime is the last time the resource was
+                        synced to this cluster
+                      format: date-time
+                      type: string
+                    message:
+                      description: Message provides additional information about this
+                        cluster's state
+                      type: string
+                    name:
+                      description: Name of the target WazuhCluster
+                      type: string
+                    namespace:
+                      description: Namespace of the target WazuhCluster
+                      type: string
+                    phase:
+                      description: Phase on this cluster (Pending, Ready, Failed,
+                        Conflict)
+                      enum:
+                      - Pending
+                      - Ready
+                      - Failed
+                      type: string
+                  required:
+                  - name
+                  - namespace
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                - namespace
+                x-kubernetes-list-type: map
+              message:
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              phase:
+                description: Phase is Pending, Ready or Failed.
+                enum:
+                - Pending
+                - Ready
+                - Failed
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

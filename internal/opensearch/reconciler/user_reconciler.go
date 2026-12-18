@@ -212,7 +212,7 @@ func (r *UserReconciler) Reconcile(ctx context.Context, user *wazuhv1.OpenSearch
 }
 
 // getOpenSearchClientForRef builds an HTTP adapter for the given cluster ref.
-func (r *UserReconciler) getOpenSearchClientForRef(ctx context.Context, ref wazuhv1.WazuhClusterRef) (*adapters.OpenSearchHTTPAdapter, error) {
+func (r *UserReconciler) getOpenSearchClientForRef(ctx context.Context, ref wazuhv1.ClusterTargetRef) (*adapters.OpenSearchHTTPAdapter, error) {
 	if r.ClientFactory == nil {
 		return nil, fmt.Errorf("client factory not configured")
 	}

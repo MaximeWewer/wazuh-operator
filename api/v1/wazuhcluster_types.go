@@ -23,9 +23,11 @@ import (
 
 // WazuhClusterSpec defines the desired state of WazuhCluster
 type WazuhClusterSpec struct {
-	// Version of Wazuh to deploy
+	// Version of Wazuh to deploy. A WazuhCluster deploys Wazuh 4.x only: Wazuh 5 is not
+	// an in-place upgrade of 4.x and is deployed through the WazuhClusterV5 kind.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Pattern=`^[0-9]+\.[0-9]+\.[0-9]+$`
+	// +kubebuilder:validation:XValidation:rule="self.startsWith('4.')",message="WazuhCluster deploys Wazuh 4.x only; use the WazuhClusterV5 kind for Wazuh 5"
 	Version string `json:"version"`
 
 	// License type for the cluster
@@ -1351,7 +1353,7 @@ const (
 // +kubebuilder:object:root=true
 // +kubebuilder:storageversion
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:scope=Namespaced,shortName=wc
+// +kubebuilder:resource:scope=Namespaced,shortName=wc;wc4,categories=wazuh4
 // +kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.spec.version`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Manager",type=string,JSONPath=`.status.manager.phase`
@@ -1360,6 +1362,8 @@ const (
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // WazuhCluster is the Schema for the wazuhclusters API
+//
+// Wazuh 4.x only: deploy Wazuh 5 with the WazuhClusterV5 kind.
 type WazuhCluster struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -1546,4 +1550,15 @@ type IndexerMigrationStatus struct {
 // Active reports whether a migration is under way (not completed).
 func (m *IndexerMigrationStatus) Active() bool {
 	return m != nil && m.Phase != IndexerMigrationCompleted
+}
+
+// AnnotationManagersStoppedBy on a WazuhCluster scales its manager master and
+// workers to zero while it is set; its value names who stopped them, such as
+// a WazuhMigration. The volumes are kept, and removing the annotation starts
+// the managers again.
+const AnnotationManagersStoppedBy = "resources.wazuh.com/managers-stopped-by"
+
+// ManagersStopped reports whether the managers of the cluster are held stopped.
+func ManagersStopped(c *WazuhCluster) bool {
+	return c.Annotations[AnnotationManagersStoppedBy] != ""
 }

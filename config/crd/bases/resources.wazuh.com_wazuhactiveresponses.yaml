@@ -8,6 +8,8 @@ metadata:
 spec:
   group: resources.wazuh.com
   names:
+    categories:
+    - wazuh4
     kind: WazuhActiveResponse
     listKind: WazuhActiveResponseList
     plural: wazuhactiveresponses
@@ -35,8 +37,10 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: WazuhActiveResponse is the Schema for the wazuhactiveresponses
-          API.
+        description: |-
+          WazuhActiveResponse is the Schema for the wazuhactiveresponses API.
+
+          Wazuh 4.x only: it applies to WazuhCluster resources.
         properties:
           apiVersion:
             description: |-

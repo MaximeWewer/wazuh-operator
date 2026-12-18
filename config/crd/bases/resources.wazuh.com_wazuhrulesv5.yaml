@@ -1,0 +1,107 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: wazuhrulesv5.resources.wazuh.com
+spec:
+  group: resources.wazuh.com
+  names:
+    categories:
+    - wazuh5
+    kind: WazuhRuleV5
+    listKind: WazuhRuleV5List
+    plural: wazuhrulesv5
+    shortNames:
+    - wrule5
+    singular: wazuhrulev5
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.integrationRef.name
+      name: Integration
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          WazuhRuleV5 is a rule of the Wazuh 5 Content Manager. Rules run in the
+          indexer: they produce findings once a Security Analytics detector uses them. Alpha.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: WazuhRuleV5Spec is a Wazuh 5 rule.
+            properties:
+              integrationRef:
+                description: IntegrationRef names the integration of the rule.
+                properties:
+                  name:
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: integrationRef is immutable
+                  rule: self == oldSelf
+              rule:
+                description: |-
+                  Rule is the Sigma-like rule definition: metadata (title, unique in the
+                  cluster), enabled, status, level, logsource, detection, mitre,
+                  compliance. logsource.product defaults to the integration title.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+            required:
+            - integrationRef
+            - rule
+            type: object
+          status:
+            description: ContentV5Status is the state of a resource in the Content
+              Manager.
+            properties:
+              hash:
+                description: |-
+                  Hash of the draft copy after the last write by the operator: another
+                  value means the resource was changed outside the operator.
+                type: string
+              id:
+                description: ID is the id the Content Manager gave the resource.
+                type: string
+              message:
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              phase:
+                description: Phase is Pending, Synced (promoted to the custom space)
+                  or Failed.
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

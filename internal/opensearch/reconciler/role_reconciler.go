@@ -233,7 +233,7 @@ func (r *RoleReconciler) buildRole(role *wazuhv1.OpenSearchRole) adapters.Securi
 }
 
 // getOpenSearchClientForRef builds an HTTP adapter for the given cluster ref.
-func (r *RoleReconciler) getOpenSearchClientForRef(ctx context.Context, ref wazuhv1.WazuhClusterRef) (*adapters.OpenSearchHTTPAdapter, error) {
+func (r *RoleReconciler) getOpenSearchClientForRef(ctx context.Context, ref wazuhv1.ClusterTargetRef) (*adapters.OpenSearchHTTPAdapter, error) {
 	if r.ClientFactory == nil {
 		return nil, fmt.Errorf("client factory not configured")
 	}
