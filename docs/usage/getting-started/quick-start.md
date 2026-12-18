@@ -1,6 +1,8 @@
 # Wazuh Operator - Quick Start Guide
 
-Quick start guide to deploy and test the Wazuh operator locally.
+This guide deploys the operator and a Wazuh 4.x cluster on a local Minikube, using the scripts in `dev_scripts/`.
+
+> **Wazuh 5:** this guide deploys Wazuh 4.x (`WazuhCluster`). For Wazuh 5.0 (alpha), see [Getting started with Wazuh 5](wazuh5.md).
 
 [![One manifest, a whole SIEM](../../assets/videos/01-one-manifest.webp)](../../assets/videos/01-one-manifest.mp4)
 
@@ -8,19 +10,19 @@ Quick start guide to deploy and test the Wazuh operator locally.
 
 ## Quick Start (2 commands)
 
+Run these from the repository root:
+
 ```bash
 # 1. Deploy everything (operator + full cluster)
-./wazuh-dev deploy
+./dev_scripts/wazuh-dev.sh deploy
 
 # 2. Check status
-./wazuh-dev status
+./dev_scripts/wazuh-dev.sh status
 ```
-
-That's it!
 
 ## Prerequisites
 
-See [Prerequisites and Requirements](prerequisites.md) for complete requirements.
+See [Prerequisites and Requirements](prerequisites.md) for the full list.
 
 **Quick check:**
 
@@ -34,43 +36,43 @@ docker --version && minikube version && kubectl version --client && helm version
 
 ```bash
 # Standard deployment (profile S - recommended)
-./wazuh-dev deploy
+./dev_scripts/wazuh-dev.sh deploy
 
 # Minimal deployment (quick tests)
-./wazuh-dev deploy XS
+./dev_scripts/wazuh-dev.sh deploy XS
 
 # Medium deployment (performance tests)
-./wazuh-dev deploy M
+./dev_scripts/wazuh-dev.sh deploy M
 ```
 
 ### Monitoring
 
 ```bash
 # Global status
-./wazuh-dev status
+./dev_scripts/wazuh-dev.sh status
 
 # Logs and events
-./wazuh-dev logs
+./dev_scripts/wazuh-dev.sh logs
 
 # Specific logs
-./wazuh-dev logs-operator
-./wazuh-dev logs-manager
-./wazuh-dev logs-indexer
-./wazuh-dev logs-dashboard
+./dev_scripts/wazuh-dev.sh logs-operator
+./dev_scripts/wazuh-dev.sh logs-manager
+./dev_scripts/wazuh-dev.sh logs-indexer
+./dev_scripts/wazuh-dev.sh logs-dashboard
 ```
 
 ### Dashboard Access
 
 ```bash
 # Option 1: Open in browser (recommended)
-./wazuh-dev dashboard
+./dev_scripts/wazuh-dev.sh dashboard
 
 # Option 2: Manual port forwarding
-./wazuh-dev port-forward
+./dev_scripts/wazuh-dev.sh port-forward
 # Then access: https://localhost:5601
 ```
 
-**Credentials:**
+**Credentials** (local development only):
 
 - Username: `admin`
 - Password: `MyS3cureP@ssw0rd`
@@ -79,36 +81,36 @@ docker --version && minikube version && kubectl version --client && helm version
 
 ```bash
 # Full restart
-./wazuh-dev restart
+./dev_scripts/wazuh-dev.sh restart
 
 # Rebuild image only
-./wazuh-dev rebuild
+./dev_scripts/wazuh-dev.sh rebuild
 
 # Full cleanup
-./wazuh-dev cleanup
+./dev_scripts/wazuh-dev.sh cleanup
 ```
 
 ### Debug
 
 ```bash
 # Shell into a pod
-./wazuh-dev shell-manager
-./wazuh-dev shell-indexer
+./dev_scripts/wazuh-dev.sh shell-manager
+./dev_scripts/wazuh-dev.sh shell-indexer
 
-# Integration tests
-./wazuh-dev test
+# Tests (runs make test)
+./dev_scripts/wazuh-dev.sh test
 ```
 
 ## Sizing Profiles
 
-| Profile | Use Case | Resources |
-|---------|----------|-----------|
-| **XS** | CI/CD, quick tests | ~3Gi RAM, ~1.5 CPU |
-| **S** | Local development (recommended) | ~7Gi RAM, ~3.5 CPU |
-| **M** | Staging, small production | ~19Gi RAM, ~10 CPU |
-| **L/XL** | Production, enterprise | See sizing guide |
+| Profile  | Use Case                        | Resources          |
+| -------- | ------------------------------- | ------------------ |
+| **XS**   | CI/CD, quick tests              | ~3Gi RAM, ~1.5 CPU |
+| **S**    | Local development (recommended) | ~7Gi RAM, ~3.5 CPU |
+| **M**    | Staging, small production       | ~19Gi RAM, ~10 CPU |
+| **L/XL** | Production, enterprise          | See sizing guide   |
 
-For detailed resource requirements, see [Sizing Guide](../features/sizing.md).
+For detailed resource requirements, see the [Sizing Guide](../features/sizing.md).
 
 ## Advanced Configuration
 
@@ -129,15 +131,15 @@ MINIKUBE_MEMORY=16384
 SIZING_PROFILE=M
 ```
 
-Then deploy:
+Then deploy. `set -a` exports the variables to the script. Call `deploy-local.sh` directly: `wazuh-dev.sh deploy` sets the profile from its argument (default `S`) and ignores `SIZING_PROFILE`.
 
 ```bash
-source .env && ./wazuh-dev deploy
+set -a && source .env && set +a && ./dev_scripts/deploy-local.sh
 ```
 
 ### Individual Scripts
 
-If you prefer low-level scripts:
+To call the low-level scripts directly:
 
 ```bash
 # Full deployment
@@ -166,7 +168,7 @@ kubectl describe pod -n wazuh <pod-name>
 
 ```bash
 # Increase Minikube resources
-MINIKUBE_CPUS=6 MINIKUBE_MEMORY=12288 ./wazuh-dev deploy
+MINIKUBE_CPUS=6 MINIKUBE_MEMORY=12288 ./dev_scripts/wazuh-dev.sh deploy
 ```
 
 ### Problem: Image not found
@@ -176,7 +178,7 @@ MINIKUBE_CPUS=6 MINIKUBE_MEMORY=12288 ./wazuh-dev deploy
 minikube ssh --profile wazuh-dev -- docker images | grep wazuh
 
 # Rebuild and redeploy
-./wazuh-dev restart
+./dev_scripts/wazuh-dev.sh restart
 ```
 
 ### Problem: Minikube won't start
@@ -184,17 +186,17 @@ minikube ssh --profile wazuh-dev -- docker images | grep wazuh
 ```bash
 # Delete and recreate
 minikube delete --profile wazuh-dev
-./wazuh-dev deploy
+./dev_scripts/wazuh-dev.sh deploy
 ```
 
 ## Complete Documentation
 
 For more details, see:
 
-- **[dev_scripts/README.md](../../../dev_scripts/README.md)** - Complete scripts documentation
-- **[charts/wazuh-operator/](../../../charts/wazuh-operator/)** - Operator Helm chart
-- **[charts/wazuh-cluster/](../../../charts/wazuh-cluster/)** - Cluster Helm chart
-- **[docs/](../../)** - General documentation
+- **[dev_scripts/README.md](../../../dev_scripts/README.md)**: full scripts documentation
+- **[charts/wazuh-operator/](../../../charts/wazuh-operator/)**: operator Helm chart
+- **[charts/wazuh-cluster/](../../../charts/wazuh-cluster/)**: cluster Helm chart
+- **[docs/](../../)**: general documentation
 
 ## Deployed Architecture
 
@@ -206,16 +208,16 @@ After a successful deployment (profile S):
 |     (4 CPUs, 8GB RAM, 40GB disk)  |
 |                                   |
 |  +-----------------------------+  |
-|  |  Namespace: wazuh-operator    |  |
-|  |  - Wazuh Operator (1 replica)|  |
+|  | Namespace: wazuh-operator   |  |
+|  | - Wazuh Operator (1 replica)|  |
 |  +-----------------------------+  |
 |                                   |
 |  +-----------------------------+  |
-|  |  Namespace: wazuh           |  |
-|  |  - Manager Master (1 replica)|  |
-|  |  - Manager Worker (1 replica)|  |
-|  |  - Indexer (1 replica)      |  |
-|  |  - Dashboard (1 replica)    |  |
+|  | Namespace: wazuh            |  |
+|  | - Manager Master (1 replica)|  |
+|  | - Manager Worker (1 replica)|  |
+|  | - Indexer (1 replica)       |  |
+|  | - Dashboard (1 replica)     |  |
 |  +-----------------------------+  |
 +-----------------------------------+
 ```
@@ -224,31 +226,31 @@ After a successful deployment (profile S):
 
 ```bash
 # 1. Initial deployment
-./wazuh-dev deploy
+./dev_scripts/wazuh-dev.sh deploy
 
 # 2. Verify everything works
-./wazuh-dev status
+./dev_scripts/wazuh-dev.sh status
 
 # 3. Access dashboard
-./wazuh-dev dashboard
+./dev_scripts/wazuh-dev.sh dashboard
 
 # 4. Make code changes...
 vim controllers/wazuhcluster_controller.go
 
 # 5. Redeploy with changes
-./wazuh-dev restart
+./dev_scripts/wazuh-dev.sh restart
 
 # 6. View logs
-./wazuh-dev logs-operator
+./dev_scripts/wazuh-dev.sh logs-operator
 
 # 7. Debugging
-./wazuh-dev shell-manager
+./dev_scripts/wazuh-dev.sh shell-manager
 
 # 8. Tests
-./wazuh-dev test
+./dev_scripts/wazuh-dev.sh test
 
 # 9. Final cleanup
-./wazuh-dev cleanup
+./dev_scripts/wazuh-dev.sh cleanup
 ```
 
 ## Usage Examples
@@ -257,13 +259,13 @@ vim controllers/wazuhcluster_controller.go
 
 ```bash
 # Minimal deployment for quick tests
-SIZING_PROFILE=XS ./wazuh-dev deploy
+./dev_scripts/wazuh-dev.sh deploy XS
 
-# Integration tests
-./wazuh-dev test
+# Tests
+./dev_scripts/wazuh-dev.sh test
 
 # Cleanup
-./wazuh-dev cleanup --force
+./dev_scripts/wazuh-dev.sh cleanup --force
 ```
 
 ### Performance Testing
@@ -277,35 +279,35 @@ MINIKUBE_DISK_SIZE=80g
 SIZING_PROFILE=M
 EOF
 
-source .env && ./wazuh-dev deploy
+set -a && source .env && set +a && ./dev_scripts/deploy-local.sh
 ```
 
 ### Deep Debugging
 
 ```bash
 # Real-time logs from all components
-./wazuh-dev logs-operator &
-./wazuh-dev logs-manager &
-./wazuh-dev logs-indexer &
-./wazuh-dev logs-dashboard &
+./dev_scripts/wazuh-dev.sh logs-operator &
+./dev_scripts/wazuh-dev.sh logs-manager &
+./dev_scripts/wazuh-dev.sh logs-indexer &
+./dev_scripts/wazuh-dev.sh logs-dashboard &
 
 # In another terminal
-./wazuh-dev status
+./dev_scripts/wazuh-dev.sh status
 ```
 
 ## Tips
 
-1. **Use `./wazuh-dev` instead of individual scripts** for a better experience
-2. **Profile S is optimal for local development** (good balance of resources/completeness)
-3. **Use `./wazuh-dev restart` rather than cleanup + deploy** (faster)
-4. **Builds are cache-free** to ensure clean builds
-5. **Old images are automatically cleaned** to save disk space
+1. **Use `wazuh-dev.sh` rather than the individual scripts.** It wraps them with shorter commands.
+2. **Profile S suits local development.** It runs every component within 8GB of RAM.
+3. **Use `restart` rather than `cleanup` then `deploy`.** It is faster.
+4. **Builds run without cache** (`--no-cache`), so each build starts clean.
+5. **The deploy script removes old operator images** to save disk space.
 
 ## Need Help?
 
 ```bash
 # CLI help
-./wazuh-dev help
+./dev_scripts/wazuh-dev.sh help
 
 # Individual script help
 ./dev_scripts/deploy-local.sh --help
@@ -325,7 +327,7 @@ source .env && ./wazuh-dev deploy
 - [ ] Dashboard accessible via browser
 - [ ] Dashboard authentication works
 
-If all items are checked: **Deployment successful!**
+When every item is checked, the deployment works.
 
 ## Release Cycle
 
@@ -335,15 +337,15 @@ git checkout -b feature/my-feature
 # ... make changes ...
 
 # 2. Local test
-./wazuh-dev deploy
-./wazuh-dev test
+./dev_scripts/wazuh-dev.sh deploy
+./dev_scripts/wazuh-dev.sh test
 
 # 3. Commit
 git add .
 git commit -m "feat: my feature"
 
 # 4. Cleanup
-./wazuh-dev cleanup
+./dev_scripts/wazuh-dev.sh cleanup
 
 # 5. Push
 git push origin feature/my-feature

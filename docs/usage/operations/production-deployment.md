@@ -1,6 +1,6 @@
 # Wazuh Operator - Production Deployment Guide
 
-This guide covers best practices for deploying the Wazuh Operator in production environments.
+This guide covers how to run the Wazuh Operator and its Wazuh clusters in production. The examples use `WazuhCluster` (Wazuh 4.x).
 
 [![Day 2, handled](../../assets/videos/04-day-two.webp)](../../assets/videos/04-day-two.mp4)
 
@@ -26,7 +26,7 @@ This guide covers best practices for deploying the Wazuh Operator in production 
 
 ### Leader Election
 
-The operator supports leader election for high availability deployments with multiple replicas.
+Run several operator replicas with leader election: one replica reconciles, the others wait to take over.
 
 ```yaml
 # deployment.yaml
@@ -43,12 +43,12 @@ spec:
 
 **Flags:**
 
-- `--leader-elect`: Enable leader election (binary default: false; the Helm chart enables it with `leaderElection.enabled: true`, also needed with a single replica so the old and new pods of a rolling update never reconcile at the same time)
-- `--leader-election-id`: Unique identifier for the leader election lock (default: "wazuh-operator-leader")
+- `--leader-elect`: enable leader election. The binary default is `false`. The Helm chart enables it with `leaderElection.enabled: true`. Keep it on even with a single replica: during a rolling update, the old and new pods then never reconcile at the same time.
+- `--leader-election-id`: name of the leader election lock (default: `wazuh-operator-leader`).
 
 ### Pod Disruption Budget
 
-The operator automatically creates PDBs for managed components. You can configure PDBs via the CRD:
+The operator creates a PodDisruptionBudget for each managed component. Configure it in the `WazuhCluster`:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -62,14 +62,14 @@ spec:
 
 ### Anti-Affinity
 
-Ensure pods are spread across nodes/zones:
+Spread pods across nodes or zones:
 
 ```yaml
 spec:
   indexer:
     antiAffinity:
       enabled: true
-      type: preferredDuringSchedulingIgnoredDuringExecution  # or requiredDuringSchedulingIgnoredDuringExecution
+      type: preferred  # or required
       topologyKey: topology.kubernetes.io/zone  # Spread across zones
 ```
 
@@ -79,26 +79,28 @@ spec:
 
 ### Prometheus Metrics
 
-The operator exposes metrics on `:8080/metrics`. Key metrics include:
+The Helm chart serves the operator metrics on `:8080/metrics` (`operator.metrics.port`). All metric names start with `wazuh_operator_`. Key metrics:
 
 **Reconciliation Metrics:**
 
-- `wazuh_reconciler_reconciliations_total` - Total reconciliations by CRD/namespace/result
-- `wazuh_reconciler_reconciliation_duration_seconds` - Duration histogram
-- `wazuh_reconciler_errors_total` - Error counts by type
+- `wazuh_operator_reconciler_reconciliations_total`: total reconciliations by CRD, namespace and result
+- `wazuh_operator_reconciler_reconciliation_duration_seconds`: duration histogram
+- `wazuh_operator_reconciler_errors_total`: error counts by type
 
 **Cluster Health Metrics:**
 
-- `wazuh_cluster_health` - Overall cluster status (0=unknown, 1=red, 2=yellow, 3=green)
-- `wazuh_cluster_component_health` - Individual component health
-- `wazuh_cluster_ready_replicas` - Ready replicas per component
+- `wazuh_operator_cluster_health`: overall cluster status (0=unknown, 1=red, 2=yellow, 3=green)
+- `wazuh_operator_cluster_component_health`: health of each component
+- `wazuh_operator_cluster_ready_replicas`: ready replicas per component
 
 **Certificate Metrics:**
 
-- `wazuh_certificate_expiry_seconds` - Seconds until certificate expiry
-- `wazuh_certificate_renewals_total` - Certificate renewal count
+- `wazuh_operator_certificate_expiry_seconds`: seconds until certificate expiry
+- `wazuh_operator_certificate_renewals_total`: certificate renewal count
 
 **ServiceMonitor Example:**
+
+The chart can create this ServiceMonitor for you (`operator.serviceMonitor.enabled: true`). To write your own:
 
 ```yaml
 apiVersion: monitoring.coreos.com/v1
@@ -108,7 +110,8 @@ metadata:
 spec:
   selector:
     matchLabels:
-      control-plane: controller-manager
+      app.kubernetes.io/name: wazuh-operator
+      app.kubernetes.io/component: metrics
   endpoints:
   - port: metrics
     interval: 30s
@@ -116,7 +119,7 @@ spec:
 
 ### OpenTelemetry Tracing
 
-Configure tracing via environment variables:
+Configure tracing with environment variables:
 
 ```yaml
 env:
@@ -130,7 +133,7 @@ env:
 
 ### Structured Logging
 
-Logs are output in JSON format with trace correlation:
+The operator logs in JSON by default, with trace correlation. The chart sets these variables from `operator.logging.format` and `operator.logging.level`:
 
 ```yaml
 env:
@@ -150,20 +153,22 @@ env:
 
 Recommended dashboard panels:
 
-1. **Reconciliation Rate** - `rate(wazuh_reconciler_reconciliations_total[5m])`
-2. **Error Rate** - `rate(wazuh_reconciler_errors_total[5m])`
-3. **Cluster Health** - `wazuh_cluster_health`
-4. **Certificate Expiry** - `wazuh_certificate_expiry_seconds / 86400` (days)
-5. **Component Readiness** - `wazuh_cluster_ready_replicas / wazuh_cluster_desired_replicas`
+1. **Reconciliation Rate**: `rate(wazuh_operator_reconciler_reconciliations_total[5m])`
+2. **Error Rate**: `rate(wazuh_operator_reconciler_errors_total[5m])`
+3. **Cluster Health**: `wazuh_operator_cluster_health`
+4. **Certificate Expiry**: `wazuh_operator_certificate_expiry_seconds / 86400` (days)
+5. **Component Readiness**: `wazuh_operator_cluster_ready_replicas / wazuh_operator_cluster_desired_replicas`
 
 ### Alerting Rules
+
+The chart ships its own rules (`prometheusrules.yaml`). Example rules on the operator metrics:
 
 ```yaml
 groups:
 - name: wazuh-operator
   rules:
   - alert: WazuhClusterUnhealthy
-    expr: wazuh_cluster_health < 3
+    expr: wazuh_operator_cluster_health < 3
     for: 5m
     labels:
       severity: warning
@@ -171,14 +176,14 @@ groups:
       summary: "Wazuh cluster {{ $labels.cluster }} is unhealthy"
 
   - alert: WazuhCertificateExpiringSoon
-    expr: wazuh_certificate_expiry_seconds < 604800  # 7 days
+    expr: wazuh_operator_certificate_expiry_seconds < 604800  # 7 days
     labels:
       severity: warning
     annotations:
-      summary: "Certificate {{ $labels.certificate }} expires in less than 7 days"
+      summary: "Certificate {{ $labels.component }} expires in less than 7 days"
 
   - alert: WazuhReconcileErrors
-    expr: rate(wazuh_reconciler_errors_total[5m]) > 0.1
+    expr: rate(wazuh_operator_reconciler_errors_total[5m]) > 0.1
     for: 10m
     labels:
       severity: warning
@@ -192,7 +197,7 @@ groups:
 
 ### RBAC
 
-The operator requires the following permissions (auto-generated via kubebuilder):
+kubebuilder generates the operator permissions. An excerpt:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -217,8 +222,8 @@ rules:
 #### Wazuh cluster policies
 
 Set `networkPolicy.enabled: true` on `spec.indexer`, `spec.manager` and `spec.dashboard` of
-the `WazuhCluster` to have the operator create one `NetworkPolicy` per component. They only
-take effect with a CNI that enforces policies (Calico, Cilium...). What they allow:
+the `WazuhCluster`. The operator then creates one `NetworkPolicy` per component. They only
+take effect with a CNI that enforces policies (Calico, Cilium...). They allow:
 
 | Component | Ingress | Egress |
 | --------- | ------- | ------ |
@@ -229,10 +234,12 @@ take effect with a CNI that enforces policies (Calico, Cilium...). What they all
 The operator namespace is read from the `POD_NAMESPACE` variable set by the Helm chart.
 
 `allowInternetEgress` (default `true`) opens outbound HTTP/HTTPS for what the components
-fetch from outside: URL-fed CDB lists, vulnerability detection feeds and integrations
-(Slack, VirusTotal, PagerDuty...) on the manager; snapshot repositories (S3, GCS, Azure) and
-the Prometheus exporter plugin download on the indexer. Set it to `false` to keep only the
-in-cluster flows, and list the destinations you need under `egress`:
+fetch from outside:
+
+- on the manager: URL-fed CDB lists, vulnerability detection feeds and integrations (Slack, VirusTotal, PagerDuty...);
+- on the indexer: snapshot repositories (S3, GCS, Azure) and the Prometheus exporter plugin download.
+
+Set it to `false` to keep only the in-cluster flows. Then list the destinations you need under `egress`:
 
 ```yaml
 spec:
@@ -249,11 +256,11 @@ spec:
               port: 443
 ```
 
-Other outbound ports (e.g. SMTP for email alerts, syslog forwarding) also go under `egress`.
+Other outbound ports, such as SMTP for email alerts or syslog forwarding, also go under `egress`.
 
 #### Operator policy
 
-Example network policy for the operator:
+The chart can create a policy for the operator (`networkPolicy.enabled: true`). An example to write your own:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -263,7 +270,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      control-plane: controller-manager
+      app.kubernetes.io/name: wazuh-operator
   policyTypes:
   - Ingress
   - Egress
@@ -281,7 +288,7 @@ spec:
 
 ### Pod Security Standards
 
-The operator is compatible with restricted Pod Security Standards:
+The operator pod is compatible with the `restricted` Pod Security Standard:
 
 ```yaml
 securityContext:
@@ -302,7 +309,7 @@ containers:
 
 ### Horizontal Pod Autoscaler
 
-HPA is supported for Dashboard, Wazuh Workers, and Indexer.
+You can enable an HPA on the dashboard, the manager workers and the indexer.
 
 **Dashboard HPA:**
 
@@ -333,7 +340,7 @@ spec:
         targetMemoryUtilizationPercentage: 70
 ```
 
-> **Note:** The Manager Master cannot be scaled (single instance). Only workers support HPA.
+> **Note:** The manager master is a single instance and does not scale. Only workers support HPA.
 
 **Indexer HPA (Use with Caution):**
 
@@ -353,7 +360,7 @@ spec:
           stabilizationWindowSeconds: 120  # 2 minutes
 ```
 
-> **Warning:** HPA for Indexer (StatefulSet) requires careful consideration as OpenSearch needs shard rebalancing after scaling. Ensure you have a proper shard allocation strategy.
+> **Warning:** OpenSearch rebalances shards after each indexer scale event. Plan your shard allocation strategy before you enable an indexer HPA.
 
 **HPA Spec Options:**
 
@@ -369,7 +376,7 @@ spec:
 
 ### Rate Limiting
 
-Configure reconciliation rate limiting via environment variables:
+The chart sets reconciliation rate limiting from `operator.rateLimiting` (enabled by default) through these variables:
 
 ```yaml
 env:
@@ -417,6 +424,8 @@ resources:
 
 ## Backup and Restore
 
+`WazuhBackup` saves manager data (agent keys, FIM and agent databases) to object storage. See the [Backup and Restore guide](../features/backup-restore.md) for GCS, Azure and HDFS storage.
+
 ### Scheduled Backups
 
 ```yaml
@@ -424,18 +433,24 @@ apiVersion: resources.wazuh.com/v1
 kind: WazuhBackup
 metadata:
   name: daily-backup
+  namespace: wazuh
 spec:
   clusterRef:
     name: my-wazuh-cluster
+    namespace: wazuh
   schedule: "0 2 * * *"  # Daily at 2 AM
   components:
-  - AgentKeys
-  - FIMDatabase
-  - AlertLogs
+    agentKeys: true
+    fimDatabase: true
+    alertLogs: true
   retention:
-    keepLast: 7
-    keepDaily: 7
-    keepWeekly: 4
+    maxBackups: 7
+    maxAge: "30d"
+  storage:
+    type: s3
+    bucket: wazuh-backups
+    credentialsSecret:
+      name: backup-credentials
 ```
 
 ### One-Shot Backup
@@ -445,14 +460,21 @@ apiVersion: resources.wazuh.com/v1
 kind: WazuhBackup
 metadata:
   name: pre-upgrade-backup
+  namespace: wazuh
 spec:
   clusterRef:
     name: my-wazuh-cluster
+    namespace: wazuh
   # No schedule = one-shot Job
   components:
-  - AgentKeys
-  - FIMDatabase
-  - AgentDatabase
+    agentKeys: true
+    fimDatabase: true
+    agentDatabase: true
+  storage:
+    type: s3
+    bucket: wazuh-backups
+    credentialsSecret:
+      name: backup-credentials
 ```
 
 ### Restore
@@ -462,21 +484,24 @@ apiVersion: resources.wazuh.com/v1
 kind: WazuhRestore
 metadata:
   name: restore-from-backup
+  namespace: wazuh
 spec:
   clusterRef:
     name: my-wazuh-cluster
-  backupRef:
-    name: daily-backup
+    namespace: wazuh
+  source:
+    wazuhBackupRef:
+      name: daily-backup
   components:
-  - AgentKeys
-  - FIMDatabase
+    agentKeys: true
+    fimDatabase: true
 ```
 
 ---
 
 ## External Secrets Integration
 
-The operator supports External Secrets Operator (ESO) for integration with external secret providers (Vault, AWS Secrets Manager, Azure Key Vault, GCP Secret Manager).
+The operator can read credentials through the External Secrets Operator (ESO). ESO fetches them from Vault, AWS Secrets Manager, Azure Key Vault or GCP Secret Manager.
 
 ### Setup ESO
 
@@ -487,7 +512,7 @@ helm repo add external-secrets https://charts.external-secrets.io
 helm install external-secrets external-secrets/external-secrets
 ```
 
-1. Create a SecretStore (example for Vault):
+2. Create a SecretStore (example for Vault):
 
 ```yaml
 apiVersion: external-secrets.io/v1beta1
@@ -525,7 +550,7 @@ spec:
       passwordKey: "password"
 ```
 
-The operator will read credentials from the K8s Secret created by ESO.
+The operator reads the credentials from the Kubernetes Secret that ESO creates.
 
 ---
 
@@ -533,7 +558,7 @@ The operator will read credentials from the K8s Secret created by ESO.
 
 ### Namespace-Scoped Watching
 
-By default, the operator watches all namespaces. To restrict to specific namespaces:
+By default, the operator watches all namespaces. To watch only some of them, set `operator.watchNamespaces` in the chart. It sets this variable:
 
 ```yaml
 env:
@@ -543,10 +568,10 @@ env:
 
 ### Multiple Clusters in Same Namespace
 
-Multiple WazuhCluster resources can coexist in the same namespace. Each cluster is isolated via labels:
+Several `WazuhCluster` resources can share a namespace. Labels keep each cluster's resources apart:
 
-- `wazuh.com/cluster: <cluster-name>` - Applied to all managed resources
-- `app.kubernetes.io/instance: <cluster-name>` - Standard Kubernetes label
+- `wazuh.com/cluster: <cluster-name>`: set on all managed resources
+- `app.kubernetes.io/instance: <cluster-name>`: standard Kubernetes label
 
 **Best Practices:**
 
@@ -556,7 +581,7 @@ Multiple WazuhCluster resources can coexist in the same namespace. Each cluster 
 
 ### Cross-Namespace References
 
-OpenSearch security CRDs and other configuration CRDs can reference a WazuhCluster in another namespace via `clusterRef`:
+OpenSearch security CRDs and the other configuration CRDs can target a `WazuhCluster` in another namespace through `clusterRefs`:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -564,27 +589,27 @@ kind: OpenSearchUser
 metadata:
   namespace: wazuh-config
 spec:
-  clusterRef:
-    name: my-cluster
-    namespace: wazuh
+  clusterRefs:
+    - name: my-cluster
+      namespace: wazuh
 ```
 
-> **Note:** Ensure the operator has RBAC permissions in referenced namespaces.
+> **Note:** The operator needs RBAC permissions in the referenced namespaces.
 
 ---
 
 ## Webhook Validation
 
-The operator includes admission webhooks for validating WazuhCluster resources.
+The operator ships admission webhooks that validate `WazuhCluster` resources. The chart disables them by default (`webhook.enabled: false`).
 
 ### Validation Rules
 
 The webhook validates:
 
-- **Version format:** Must be semver (e.g., `4.9.2`)
-- **Component specifications:** Manager, Indexer, Dashboard configs
-- **TLS configuration:** custom certificates and auto-generated certs
-- **Topology changes:** Prevents invalid indexer topology mode transitions
+- **Version format:** must be semver (e.g., `4.9.2`)
+- **Component specifications:** manager, indexer and dashboard settings
+- **TLS configuration:** custom and auto-generated certificates
+- **Topology changes:** rejects invalid indexer topology mode transitions
 
 ### Example Validation Errors
 
@@ -595,7 +620,7 @@ Error: spec.version: must be in semver format (e.g., 4.9.2)
 
 ### Webhook Configuration
 
-Webhooks require a CA bundle for TLS. Configure it in the Helm values:
+Webhooks need a CA bundle for TLS. Set it in the Helm values:
 
 ```yaml
 webhook:
@@ -608,29 +633,30 @@ webhook:
 
 ## Finalizers
 
-The operator uses finalizers to ensure proper cleanup of resources.
+The operator uses finalizers to clean up what it created before a resource goes away.
 
 ### Managed Finalizers
 
-Each CRD has a dedicated finalizer:
+Most CRDs carry a finalizer. Some examples (the full list is in `pkg/constants/finalizers.go` and the controllers):
 
-| Resource            | Finalizer                                           |
-| ------------------- | --------------------------------------------------- |
-| WazuhCluster        | `wazuhcluster.resources.wazuh.com/finalizer`        |
-| WazuhBackup         | `wazuhbackup.resources.wazuh.com/finalizer`         |
+| Resource         | Finalizer                                       |
+| ---------------- | ----------------------------------------------- |
+| WazuhCluster     | `resources.wazuh.com/finalizer`                 |
+| WazuhCertificate | `wazuhcertificate.resources.wazuh.com/finalizer` |
+| WazuhMigration   | `resources.wazuh.com/migration`                 |
 
 ### Cleanup Behavior
 
 When a resource is deleted:
 
-1. Finalizer prevents immediate deletion
-2. Operator performs cleanup (PVCs, secrets, etc.)
-3. Finalizer is removed
-4. Resource is deleted
+1. The finalizer blocks immediate deletion.
+2. The operator cleans up (PVCs, secrets, etc.).
+3. The operator removes the finalizer.
+4. Kubernetes deletes the resource.
 
 ### Force Deletion
 
-If cleanup is stuck, you can remove the finalizer manually:
+If cleanup is stuck, remove the finalizer by hand:
 
 ```bash
 kubectl patch wazuhcluster my-cluster -p '{"metadata":{"finalizers":[]}}' --type=merge
@@ -642,11 +668,11 @@ kubectl patch wazuhcluster my-cluster -p '{"metadata":{"finalizers":[]}}' --type
 
 ## Health Checks
 
-The operator implements health checks for OpenSearch components.
+The operator checks the health of the OpenSearch components.
 
 ### Indexer Health
 
-The operator monitors cluster health via the OpenSearch API:
+The operator reads cluster health from the OpenSearch API:
 
 ```bash
 # Check cluster health
@@ -655,13 +681,13 @@ curl -k -u admin:password https://indexer:9200/_cluster/health
 
 Health states:
 
-- **Green:** All primary and replica shards allocated
-- **Yellow:** All primary shards allocated, some replicas missing
-- **Red:** Some primary shards not allocated
+- **Green:** all primary and replica shards are allocated
+- **Yellow:** all primary shards are allocated, some replicas are missing
+- **Red:** some primary shards are not allocated
 
 ### Dashboard Health
 
-Dashboard health is checked via the status endpoint:
+The operator checks the dashboard through its status endpoint:
 
 ```bash
 curl -k https://dashboard:5601/api/status
@@ -669,11 +695,11 @@ curl -k https://dashboard:5601/api/status
 
 ### Health Check Configuration
 
-Health checks run automatically during reconciliation. The operator:
+Health checks run during each reconciliation. The operator:
 
-1. Waits for green/yellow status before applying settings
-2. Reports health via metrics (`wazuh_cluster_health`)
-3. Updates status conditions based on health
+1. waits for a green or yellow status before it applies settings;
+2. reports health in metrics (`wazuh_operator_cluster_health`);
+3. updates the status conditions from it.
 
 ---
 
@@ -682,13 +708,11 @@ Health checks run automatically during reconciliation. The operator:
 ### Common Issues
 
 1. **Cluster stuck in Provisioning:**
-
-   - Check operator logs: `kubectl logs -l control-plane=controller-manager`
+   - Check operator logs: `kubectl logs -n wazuh-operator deploy/wazuh-operator-controller-manager`
    - Verify PVCs are bound: `kubectl get pvc`
    - Check events: `kubectl get events --sort-by='.lastTimestamp'`
 
 2. **Certificate errors:**
-
    - Verify TLS secrets exist: `kubectl get secrets -l app.kubernetes.io/managed-by=wazuh-operator`
    - Check certificate expiry in operator logs
    - Verify certificate files in pods: `kubectl exec <pod> -- ls /etc/ssl/certs/`
@@ -699,7 +723,7 @@ Health checks run automatically during reconciliation. The operator:
 
 ### Debug Mode
 
-Enable debug logging:
+Enable debug logging (or set `operator.logging.level: debug` in the chart):
 
 ```yaml
 env:
@@ -709,10 +733,10 @@ env:
 
 ### Metrics Endpoint
 
-Check operator health via metrics:
+Check the operator metrics:
 
 ```bash
-kubectl port-forward svc/wazuh-operator-controller-manager-metrics 8080:8080
+kubectl port-forward -n wazuh-operator svc/wazuh-operator-metrics 8080:8080
 curl localhost:8080/metrics | grep wazuh_
 ```
 

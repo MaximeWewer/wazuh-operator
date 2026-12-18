@@ -1,10 +1,10 @@
 # Installation Guide
 
-This guide covers how to install the Wazuh Operator in your Kubernetes cluster.
+This guide installs the Wazuh Operator in your Kubernetes cluster. The same operator runs Wazuh 4.x (`WazuhCluster`) and Wazuh 5.0 alpha (`WazuhClusterV5`).
 
 ## Prerequisites
 
-See [Prerequisites and Requirements](prerequisites.md) for detailed requirements.
+See [Prerequisites and Requirements](prerequisites.md) for the full list.
 
 **Quick check:**
 
@@ -16,18 +16,26 @@ kubectl get storageclass  # StorageClass available
 
 ## Installation Methods
 
+The CRDs are too large for `helm install`. Render the chart with `helm template` and apply it with `kubectl apply --server-side`.
+
+The chart does not create the operator namespace by default (`namespace.create: false`). Create it first:
+
+```bash
+kubectl create namespace wazuh-operator
+```
+
 ### Method 1: Helm (Recommended)
 
 #### Install the Operator
 
 ```bash
-# Add the Helm repository (if published)
-# helm repo add wazuh https://charts.wazuh.com
-# helm repo update
+# From the OCI registry (published releases)
+helm template wazuh-operator oci://ghcr.io/maximewewer/charts/wazuh-operator \
+  --version <version> --namespace wazuh-operator | kubectl apply --server-side -f -
 
-# Or install from local charts
+# Or from a local clone of the repository
 helm template wazuh-operator ./charts/wazuh-operator \
-  --namespace wazuh-operator | kubectl apply -f -
+  --namespace wazuh-operator | kubectl apply --server-side -f -
 ```
 
 #### Verify Installation
@@ -48,52 +56,52 @@ kubectl get pods -n wazuh-operator
 helm template wazuh-operator ./charts/wazuh-operator \
   --namespace wazuh-operator \
   --set operator.resources.limits.memory=1Gi \
-  --set operator.image.tag=v1.0.0 | kubectl apply -f -
+  --set operator.image.tag=v1.0.0 | kubectl apply --server-side -f -
 ```
 
 Key values:
 
-- `operator.image.repository`: Operator image
-- `operator.image.tag`: Image tag
-- `operator.resources`: Resource limits/requests
-- `crds.install`: Install CRDs (default: true)
+- `operator.image.repository`: operator image
+- `operator.image.tag`: image tag
+- `operator.resources`: resource limits and requests
+- `crds.install`: install the CRDs (default: `true`)
 - `operator.clusterDomain`: Kubernetes DNS domain (default: `cluster.local`)
 
 #### Custom Cluster Domain
 
-If your Kubernetes cluster uses a custom DNS domain (e.g., custom CoreDNS configuration), configure the operator accordingly:
+If your cluster uses a custom DNS domain (for example a custom CoreDNS configuration), set it on the operator:
 
 ```bash
 helm template wazuh-operator ./charts/wazuh-operator \
   --namespace wazuh-operator \
-  --set operator.clusterDomain=svc.company.internal | kubectl apply -f -
+  --set operator.clusterDomain=svc.company.internal | kubectl apply --server-side -f -
 ```
 
-This setting affects all generated TLS certificates and service discovery. Common custom domains include:
+The operator uses this domain in every generated TLS certificate and service address. Common cases:
 
-- `svc.company.local` - Corporate environments
-- `k8s.prod.example.com` - Multi-cluster setups
-- Custom domains mandated by security policies
+- `svc.company.local`: corporate environments
+- `k8s.prod.example.com`: multi-cluster setups
+- a domain imposed by your security policy
 
-### Method 2: kubectl
+### Method 2: CRDs with kubectl, operator with Helm
+
+Use this when you manage the CRDs separately, for example from a GitOps repository.
 
 #### Install CRDs
 
 ```bash
-kubectl apply -f config/crd/bases/
+kubectl apply --server-side -f config/crd/bases/
 ```
 
-#### Install RBAC
+#### Deploy the Operator without its CRDs
 
 ```bash
-kubectl apply -f config/rbac/
+helm template wazuh-operator ./charts/wazuh-operator \
+  --namespace wazuh-operator \
+  --set crds.install=false | kubectl apply --server-side -f -
 ```
 
-#### Deploy Operator
-
-```bash
-kubectl apply -f config/manager/manager.yaml
-```
+The chart also creates the operator RBAC (ServiceAccount, ClusterRole and bindings).
 
 ### Method 3: From Source
 
@@ -102,10 +110,17 @@ kubectl apply -f config/manager/manager.yaml
 git clone https://github.com/MaximeWewer/wazuh-operator.git
 cd wazuh-operator
 
-# Build and deploy
+# Build the image (it must be reachable from your cluster, e.g. eval $(minikube docker-env) first)
 make docker-build IMG=wazuh-operator:dev
-make deploy IMG=wazuh-operator:dev
+
+# Deploy the chart with that image
+helm template wazuh-operator ./charts/wazuh-operator \
+  --namespace wazuh-operator \
+  --set operator.image.repository=wazuh-operator \
+  --set operator.image.tag=dev | kubectl apply --server-side -f -
 ```
+
+`make deploy` renders the chart with its default image and ignores `IMG`.
 
 ## Post-Installation
 
@@ -114,13 +129,16 @@ make deploy IMG=wazuh-operator:dev
 ```bash
 kubectl get crds | grep wazuh
 
-# Expected (27 CRDs total):
+# Expected (40 CRDs total):
 # opensearchactiongroups.resources.wazuh.com
 # opensearchauthconfigs.resources.wazuh.com
 # opensearchcomponenttemplates.resources.wazuh.com
+# opensearchdashboardobjects.resources.wazuh.com
 # opensearchindextemplates.resources.wazuh.com
 # opensearchindices.resources.wazuh.com
 # opensearchismpolicies.resources.wazuh.com
+# opensearchmonitors.resources.wazuh.com
+# opensearchnotificationchannels.resources.wazuh.com
 # opensearchrestores.resources.wazuh.com
 # opensearchrolemappings.resources.wazuh.com
 # opensearchroles.resources.wazuh.com
@@ -129,15 +147,29 @@ kubectl get crds | grep wazuh
 # opensearchsnapshots.resources.wazuh.com
 # opensearchtenants.resources.wazuh.com
 # opensearchusers.resources.wazuh.com
+# wazuhactiveresponses.resources.wazuh.com
+# wazuhagentgroupassignments.resources.wazuh.com
+# wazuhagentgroups.resources.wazuh.com
 # wazuhbackups.resources.wazuh.com
+# wazuhbackupsv5.resources.wazuh.com
+# wazuhcdblists.resources.wazuh.com
 # wazuhcertificates.resources.wazuh.com
 # wazuhclusters.resources.wazuh.com
+# wazuhclustersv5.resources.wazuh.com
 # wazuhdecoders.resources.wazuh.com
+# wazuhdecodersv5.resources.wazuh.com
+# wazuhenrollmenttokens.resources.wazuh.com
 # wazuhfilebeats.resources.wazuh.com
 # wazuhintegrations.resources.wazuh.com
+# wazuhintegrationsv5.resources.wazuh.com
+# wazuhkvdbs.resources.wazuh.com
+# wazuhmigrations.resources.wazuh.com
 # wazuhrestores.resources.wazuh.com
+# wazuhrestoresv5.resources.wazuh.com
+# wazuhroles.resources.wazuh.com
 # wazuhrules.resources.wazuh.com
-# wazuhagentgroups.resources.wazuh.com
+# wazuhrulesv5.resources.wazuh.com
+# wazuhusers.resources.wazuh.com
 ```
 
 ### Check Operator Logs
@@ -147,6 +179,8 @@ kubectl logs -n wazuh-operator deploy/wazuh-operator-controller-manager -f
 ```
 
 ### Deploy a Test Cluster
+
+This deploys a Wazuh 4.x `WazuhCluster`. For Wazuh 5.0 (alpha), follow [Getting started with Wazuh 5](wazuh5.md).
 
 ```bash
 # Using Helm
@@ -160,20 +194,22 @@ kubectl apply -f docs/usage/examples/quick-start/01-minimal-cluster.yaml
 
 ## Upgrading
 
-### Helm Upgrade
+See the [Upgrade Guide](../operations/upgrade-guide.md) for the pre-upgrade checklist and rollback steps.
+
+### Operator Upgrade
 
 ```bash
 helm template wazuh-operator ./charts/wazuh-operator \
   --namespace wazuh-operator \
-  --set operator.image.tag=v1.1.0 | kubectl apply -f -
+  --set operator.image.tag=v1.1.0 | kubectl apply --server-side -f -
 ```
 
 ### CRD Upgrade
 
-CRDs are upgraded automatically with Helm. For manual upgrades:
+The chart upgrades the CRDs with the operator. To upgrade them on their own:
 
 ```bash
-kubectl apply -f config/crd/bases/
+kubectl apply --server-side -f config/crd/bases/
 ```
 
 ## Uninstalling
@@ -181,18 +217,15 @@ kubectl apply -f config/crd/bases/
 ### Uninstall Operator
 
 ```bash
-# Helm
 helm template wazuh-operator ./charts/wazuh-operator \
   --namespace wazuh-operator | kubectl delete -f -
-
-# kubectl
-kubectl delete -f config/manager/manager.yaml
-kubectl delete -f config/rbac/
 ```
+
+This also deletes the CRDs when `crds.install` is `true`. Delete your clusters first (see below).
 
 ### Uninstall CRDs (Caution!)
 
-**Warning**: This will delete all WazuhCluster resources!
+**Warning**: deleting the CRDs deletes every `WazuhCluster`, `WazuhClusterV5` and other custom resource they define.
 
 ```bash
 kubectl delete -f config/crd/bases/
@@ -217,12 +250,12 @@ kubectl logs -n wazuh-operator deploy/wazuh-operator-controller-manager
 kubectl get crds | grep wazuh
 
 # Reinstall if needed
-kubectl apply -f config/crd/bases/
+kubectl apply --server-side -f config/crd/bases/
 ```
 
 ### Permission Errors
 
-Ensure RBAC resources are installed:
+Check that the RBAC resources exist:
 
 ```bash
 kubectl get clusterrole | grep wazuh
@@ -231,6 +264,7 @@ kubectl get clusterrolebinding | grep wazuh
 
 ## Next Steps
 
-- [Quick Start](quick-start.md) - Deploy your first cluster
-- [CRD Reference](../CRD-REFERENCE.md) - API documentation
-- [Examples](../examples/) - Sample configurations
+- [Quick Start](quick-start.md): deploy your first Wazuh 4.x cluster
+- [Getting started with Wazuh 5](wazuh5.md): deploy Wazuh 5.0 (alpha)
+- [CRD Reference](../CRD-REFERENCE.md): API documentation
+- [Examples](../examples/): sample configurations

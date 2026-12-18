@@ -1,6 +1,9 @@
 # Debugging Guide
 
-This guide provides techniques for debugging Wazuh Operator issues.
+This guide shows how to collect information and debug the operator and the Wazuh components.
+
+The commands assume a `WazuhCluster` named `wazuh` in the `wazuh` namespace. Replace the
+`wazuh-` prefix of pod, service and secret names with your cluster name.
 
 ## Gathering Information
 
@@ -40,7 +43,7 @@ kubectl logs -n wazuh wazuh-indexer-0 -f
 kubectl logs -n wazuh wazuh-manager-master-0 -f
 
 # Dashboard logs
-kubectl logs -n wazuh -l app.kubernetes.io/component=wazuh-dashboard -f
+kubectl logs -n wazuh -l app.kubernetes.io/component=dashboard -f
 
 # Previous container logs (after crash)
 kubectl logs -n wazuh <pod-name> --previous
@@ -50,16 +53,18 @@ kubectl logs -n wazuh <pod-name> --previous
 
 ### Enable Debug Logging
 
+The operator reads its log level from the `LOG_LEVEL` variable, set by the chart value
+`operator.logging.level`. It has no `--zap-log-level` flag.
+
 ```bash
 # Update operator with debug logging
 helm template wazuh-operator ./charts/wazuh-operator \
   --namespace wazuh-operator \
-  --set extraArgs[0]="--zap-log-level=debug" \
+  --set operator.logging.level=debug \
   | kubectl apply --server-side -f -
 
-# Or patch the deployment
-kubectl patch deployment wazuh-operator-controller-manager -n wazuh-operator \
-  --type='json' -p='[{"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--zap-log-level=debug"}]'
+# Or set the variable on the deployment
+kubectl set env deployment/wazuh-operator-controller-manager -n wazuh-operator LOG_LEVEL=debug
 ```
 
 ### View Debug Logs
@@ -118,11 +123,11 @@ kubectl exec -n wazuh wazuh-manager-master-0 -- \
 
 ```bash
 # Check configuration
-kubectl exec -n wazuh -l app.kubernetes.io/component=wazuh-dashboard -- \
+kubectl exec -n wazuh deploy/wazuh-dashboard -- \
   cat /usr/share/wazuh-dashboard/config/opensearch_dashboards.yml
 
 # Check connectivity to indexer
-kubectl exec -n wazuh -l app.kubernetes.io/component=wazuh-dashboard -- \
+kubectl exec -n wazuh deploy/wazuh-dashboard -- \
   curl -sk https://wazuh-indexer:9200
 ```
 
@@ -222,7 +227,7 @@ kubectl get pvc -n wazuh
 kubectl get pv
 
 # Describe PVC
-kubectl describe pvc -n wazuh wazuh-indexer-data-wazuh-indexer-0
+kubectl describe pvc -n wazuh indexer-data-wazuh-indexer-0
 ```
 
 ## Common Debug Scenarios
@@ -247,8 +252,7 @@ kubectl logs -n wazuh <failing-pod>
 
 ```bash
 # 1. Enable debug logging
-kubectl patch deployment wazuh-operator-controller-manager -n wazuh-operator \
-  --type='json' -p='[{"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--zap-log-level=debug"}]'
+kubectl set env deployment/wazuh-operator-controller-manager -n wazuh-operator LOG_LEVEL=debug
 
 # 2. Watch logs for errors
 kubectl logs -n wazuh-operator deploy/wazuh-operator-controller-manager -f 2>&1 | grep -i error
@@ -263,7 +267,7 @@ kubectl get wazuhcluster -n wazuh -o yaml | grep -A 20 conditions:
 # 1. Check resource usage
 kubectl top pods -n wazuh
 
-# 2. Check indexer metrics
+# 2. Check indexer metrics ($PASSWORD as set in "Indexer (OpenSearch)" above)
 kubectl exec -n wazuh wazuh-indexer-0 -- \
   curl -sk -u admin:$PASSWORD https://localhost:9200/_nodes/stats/jvm?pretty
 
@@ -273,7 +277,7 @@ kubectl logs -n wazuh wazuh-indexer-0 | grep -i "gc"
 
 ## Diagnostic Script
 
-Save and run this script for a complete diagnostic:
+Save and run this script to collect a full diagnostic:
 
 ```bash
 #!/bin/bash
