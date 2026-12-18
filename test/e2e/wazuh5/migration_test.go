@@ -86,7 +86,7 @@ spec:
         - {name: WAZUH_REGISTRATION_SERVER, value: agent-gw.%[1]s.svc.cluster.local}
         - name: WAZUH_AGENT_NAME
           valueFrom: {fieldRef: {fieldPath: metadata.name}}
-        resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
+        resources: {requests: {cpu: 20m, memory: 128Mi}, limits: {memory: 512Mi}}
 `
 
 const migration = `
