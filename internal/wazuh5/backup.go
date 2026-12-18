@@ -40,6 +40,8 @@ const (
 	managerVolumeMount = "/manager"
 	// globalDB is the wazuh-db global database, relative to the master volume.
 	globalDB = "queue/db/global.db"
+	// wdbSocket is the wazuh-db socket, relative to the master volume.
+	wdbSocket = "queue/sockets/wdb.sock"
 )
 
 // BackupPaths returns the paths of the master volume the components cover; the global
@@ -121,17 +123,28 @@ func archiveCommands(paths []string, database, live bool) string {
 		case !live:
 			fmt.Fprintf(&b, "[ -f %[1]s ] && cp %[1]s /tmp/work/%[1]s && DB=%[1]s\n", globalDB)
 		default:
-			fmt.Fprintf(&b, `if command -v sqlite3 >/dev/null; then
+			// In order: a snapshot wazuh-db takes now, through its socket on the
+			// volume; a read-only copy with sqlite3; the last periodic snapshot,
+			// which misses the changes since it was taken.
+			fmt.Fprintf(&b, `SNAP=""
+if command -v socat >/dev/null && [ -S %[1]s/%[3]s ]; then
+  SNAP=$(printf '\024\000\000\000global backup create' | socat -t 30 - UNIX-CONNECT:%[1]s/%[3]s | grep -ao 'global.db-backup-[^"]*\.gz' | head -1 || true)
+  if [ -n "$SNAP" ]; then SNAP=%[1]s/backup/db/$SNAP; fi
+fi
+if [ -n "$SNAP" ] && [ -f "$SNAP" ]; then
+  gunzip -c "$SNAP" > /tmp/work/%[2]s
+  echo "global.db taken from a snapshot wazuh-db took now"
+elif command -v sqlite3 >/dev/null; then
   sqlite3 "file:%[1]s/%[2]s?mode=ro" ".backup /tmp/work/%[2]s"
   echo "global.db copied online"
 else
   SNAP=$(ls -1 %[1]s/backup/db/global.db-backup-*.gz 2>/dev/null | sort | tail -1)
-  [ -n "$SNAP" ] || { echo "no sqlite3 and no wazuh-db snapshot: cannot copy global.db" >&2; exit 1; }
+  [ -n "$SNAP" ] || { echo "no socat, no sqlite3 and no wazuh-db snapshot: cannot copy global.db" >&2; exit 1; }
   gunzip -c "$SNAP" > /tmp/work/%[2]s
-  echo "global.db taken from the snapshot $SNAP"
+  echo "WARNING: global.db taken from the periodic snapshot $SNAP: agents changed since are not in this backup"
 fi
 DB=%[2]s
-`, managerVolumeMount, globalDB)
+`, managerVolumeMount, globalDB, wdbSocket)
 		}
 	}
 	b.WriteString(`# shellcheck disable=SC2086
