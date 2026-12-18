@@ -29,7 +29,7 @@ sizing:
 # - S:  1 indexer, 1 worker, ~3.5-7Gi RAM, ~40Gi storage
 # - M:  3 indexers, 2 workers, ~19Gi RAM, ~210Gi storage
 # - L:  3 indexers, 3 workers, ~44Gi RAM, ~500Gi storage
-# - XL: 5 indexers, 5 workers, ~140Gi RAM, ~1700Gi storage
+# - XL: 5 indexers, 5 workers, ~140Gi RAM, ~1600Gi storage
 
 # @section Inline Secrets
 # Credentials for Wazuh components. Use either inline secrets OR External Secrets (not both).

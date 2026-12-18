@@ -1,20 +1,20 @@
 # Gateway API Integration
 
-The Wazuh Operator supports exposing Wazuh services via [Kubernetes Gateway API](https://gateway-api.sigs.k8s.io/) as an alternative to traditional Ingress resources.
+The Wazuh Operator can expose Wazuh services through the [Kubernetes Gateway API](https://gateway-api.sigs.k8s.io/) instead of Ingress resources.
 
 ## Overview
 
-Gateway API is the next-generation Kubernetes networking API that provides more expressive, extensible, and role-oriented interfaces for managing traffic routing. The Wazuh Operator supports:
+Gateway API is the Kubernetes networking API that succeeds Ingress. It splits routing into role-oriented resources and supports TCP and UDP. The operator creates these routes:
 
-- **HTTPRoute**: For Dashboard UI, Manager API, and Indexer REST API
-- **TCPRoute**: For Agent enrollment (1515), events (1514), and cluster communication (1516)
-- **UDPRoute**: For Syslog traffic (514)
+- **HTTPRoute**: Dashboard UI, Manager API and Indexer REST API
+- **TCPRoute**: agent enrollment (1515), agent events (1514) and cluster communication (1516)
+- **UDPRoute**: syslog traffic (514)
 
 ## Prerequisites
 
 ### 1. Gateway API Implementation
 
-Install a Gateway API implementation. Popular options include:
+Install a Gateway API implementation, for example:
 
 - [Envoy Gateway](https://gateway.envoyproxy.io/)
 - [Istio](https://istio.io/)
@@ -35,7 +35,7 @@ kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/latest/
 
 ### 3. Gateway Resource
 
-Create a Gateway resource that your routes will reference:
+Create the Gateway that your routes reference:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -88,14 +88,14 @@ spec:
 
 ## Enabling Gateway API in the Operator
 
-Gateway API support is **disabled by default** to avoid startup errors when Gateway API CRDs are not installed.
+Gateway API support is **disabled by default**, so the operator starts even when the Gateway API CRDs are missing.
 
 ### Enable via Helm
 
 ```bash
 helm template wazuh-operator ./charts/wazuh-operator \
   --namespace wazuh-operator \
-  --set gatewayAPI.enabled=true | kubectl apply -f -
+  --set gatewayAPI.enabled=true | kubectl apply --server-side -f -
 ```
 
 ### Enable via Environment Variable
@@ -108,7 +108,7 @@ env:
 
 ## Configuring WazuhCluster for Gateway API
 
-Once Gateway API is enabled in the operator, configure it in your WazuhCluster spec:
+Once the operator has Gateway API support enabled, configure routes in your `WazuhCluster` spec:
 
 ### Dashboard
 
@@ -176,46 +176,46 @@ spec:
 
 ## Complete Example
 
-See the full example at: [examples/wazuh-cluster/wazuhcluster-gateway-api.yaml](../examples/wazuh-cluster/wazuhcluster-gateway-api.yaml)
+See the full example in [examples/wazuh-cluster/wazuhcluster-gateway-api.yaml](../examples/wazuh-cluster/wazuhcluster-gateway-api.yaml).
 
 ## Important Notes
 
 ### Mutual Exclusion with Ingress
 
-Gateway API and Ingress cannot be enabled simultaneously for the same component. The webhook validation will reject configurations that enable both.
+You cannot enable Gateway API and Ingress on the same component. The validating webhook rejects a spec that enables both.
 
 ### CRD Availability
 
-- **HTTPRoute** (standard): Required for Dashboard, Manager API, and Indexer REST API
-- **TCPRoute** (experimental): Required for agent enrollment, events, and cluster communication
-- **UDPRoute** (experimental): Required for syslog traffic
+- **HTTPRoute** (standard channel): required for the Dashboard, Manager API and Indexer REST API
+- **TCPRoute** (experimental channel): required for agent enrollment, events and cluster communication
+- **UDPRoute** (experimental channel): required for syslog traffic
 
-If experimental CRDs are not installed, TCP and UDP routes will fail with clear error messages indicating how to install them.
+Without the experimental CRDs, TCP and UDP routes fail. The error message explains how to install the CRDs.
 
 ### Operator Behavior
 
 | Operator Setting | Cluster Setting | Behavior |
 |------------------|-----------------|----------|
-| `gatewayAPI.enabled=false` | `gatewayAPI.enabled=true` | Warning event, routes not created |
-| `gatewayAPI.enabled=true` | `gatewayAPI.enabled=false` | No routes created (as expected) |
+| `gatewayAPI.enabled=false` | `gatewayAPI.enabled=true` | `GatewayAPIDisabled` warning event, no routes |
+| `gatewayAPI.enabled=true` | `gatewayAPI.enabled=false` | No routes; the operator removes orphaned ones |
 | `gatewayAPI.enabled=true` | `gatewayAPI.enabled=true` | Routes created and managed |
 
 ## Troubleshooting
 
 ### "Gateway API support is disabled"
 
-If you see this warning:
+The `WazuhCluster` shows this `GatewayAPIDisabled` warning event:
 
 ```text
 GatewayAPI is configured but operator Gateway API support is disabled
 ```
 
-Enable Gateway API support in the operator:
+The operator runs without Gateway API support. Enable it:
 
 ```bash
 helm template wazuh-operator ./charts/wazuh-operator \
   --namespace wazuh-operator \
-  --set gatewayAPI.enabled=true | kubectl apply -f -
+  --set gatewayAPI.enabled=true | kubectl apply --server-side -f -
 ```
 
 ### "Gateway API CRDs not installed"
@@ -232,10 +232,10 @@ kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/latest/
 
 ### Routes not being created
 
-1. Verify Gateway API is enabled in the operator
-2. Check that the Gateway resource exists and is ready
-3. Verify the `gatewayRef` in your WazuhCluster points to the correct Gateway
-4. Check operator logs for detailed error messages
+1. Check that the operator has Gateway API support enabled.
+2. Check that the Gateway exists and is ready.
+3. Check that `gatewayRef` in your `WazuhCluster` points to that Gateway.
+4. Read the operator logs for the detailed error:
 
 ```bash
 kubectl logs -n wazuh-operator deployment/wazuh-operator-controller-manager | grep -i gateway

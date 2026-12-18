@@ -2,19 +2,19 @@
 
 ## Overview
 
-The Wazuh Operator supports OpenTelemetry distributed tracing, allowing you to monitor and debug operator behavior by collecting traces of reconciliation loops and API calls.
+The Wazuh Operator can send OpenTelemetry traces of its reconciliation loops and API calls. Use them to monitor and debug the operator.
 
 ## Features
 
-- **Automatic HTTP tracing**: All HTTP calls to OpenSearch and Wazuh APIs are automatically traced
-- **Reconciliation spans**: Each controller reconciliation loop creates a root span with cluster information
-- **Helper reconciler spans**: Child spans for all helper reconcilers (indexer, dashboard, manager, certificates, monitoring, networking, etc.) with error recording
-- **Trace-log correlation**: All logs within a traced reconciliation automatically include `trace_id` and `span_id` fields for cross-referencing with your tracing backend
-- **Error recording**: Reconciliation errors are automatically attached to their spans via `RecordError`
-- **Configurable sampling**: Control trace volume with a sampling ratio or any standard `OTEL_TRACES_SAMPLER` mode
-- **OTLP export**: Traces are exported over gRPC or HTTP to any OTLP-compatible collector, with optional headers (auth) and a custom CA bundle for TLS
-- **Kubernetes resource attributes**: Spans carry `k8s.pod.name`, `k8s.namespace.name` and `k8s.node.name` (via the downward API) plus any extra attributes you configure
-- **Conditional activation**: Tracing is only enabled when an endpoint is configured
+- **HTTP tracing**: the operator traces every HTTP call to the OpenSearch and Wazuh APIs.
+- **Reconciliation spans**: each controller reconciliation creates a root span with cluster information.
+- **Helper reconciler spans**: helper reconcilers (indexer, dashboard, manager, certificates, monitoring, networking and others) create child spans and record their errors.
+- **Trace-log correlation**: logs inside a traced reconciliation carry `trace_id` and `span_id`, so you can find the matching trace in your backend.
+- **Error recording**: the operator attaches reconciliation errors to their spans with `RecordError`.
+- **Configurable sampling**: set a sampling ratio or any standard `OTEL_TRACES_SAMPLER` mode.
+- **OTLP export**: the operator exports traces over gRPC or HTTP to any OTLP-compatible collector. You can add headers (for authentication) and a custom CA bundle for TLS.
+- **Kubernetes resource attributes**: spans carry `k8s.pod.name`, `k8s.namespace.name` and `k8s.node.name` (from the downward API), plus any extra attributes you configure.
+- **Conditional activation**: tracing runs only when you configure an endpoint.
 
 ## Configuration
 
@@ -78,10 +78,8 @@ telemetry:
   resourceAttributes: ""    # "deployment.environment=prod"
 ```
 
-> The operator also tags every span with `k8s.pod.name`, `k8s.namespace.name`
-> and `k8s.node.name` automatically (via the downward API). For authenticated
-> SaaS backends (Grafana Cloud, Honeycomb, …) set `protocol: http` and provide
-> the API key through `headersSecret`.
+> For authenticated SaaS backends such as Grafana Cloud or Honeycomb, set
+> `protocol: http` and pass the API key through `headersSecret`.
 
 ## Deployment Examples
 
@@ -148,7 +146,7 @@ telemetry:
 
 ## Trace Sampling
 
-The operator uses `OTEL_TRACES_SAMPLER_ARG` to control the sampling strategy:
+When `OTEL_TRACES_SAMPLER` is empty, `OTEL_TRACES_SAMPLER_ARG` (Helm `samplingRatio`) picks the sampler:
 
 | Value | Sampler | Description |
 |-------|---------|-------------|
@@ -156,7 +154,7 @@ The operator uses `OTEL_TRACES_SAMPLER_ARG` to control the sampling strategy:
 | `0.5` | `ParentBased(TraceIDRatioBased(0.5))` | 50% of traces are sampled |
 | `0.0` | `NeverSample` | Tracing disabled (no spans exported) |
 
-For production environments with high reconciliation rates, set a lower ratio to reduce trace volume:
+In production, with many reconciliations, set a lower ratio to reduce trace volume:
 
 ```yaml
 telemetry:
@@ -177,7 +175,7 @@ Each controller reconciliation creates a root span with:
   - `name`: Cluster name
   - `cluster.version`: Wazuh version (WazuhCluster only)
   - `cluster.phase`: Current cluster phase (WazuhCluster only)
-- **Error recording**: Reconciliation errors are automatically attached to the span
+- **Error recording**: reconciliation errors are attached to the span
 
 ### Helper Reconciler Spans (Children)
 
@@ -216,7 +214,7 @@ Helper reconcilers create child spans nested under the controller span:
 
 ### Trace-Log Correlation
 
-All logs emitted during a traced reconciliation automatically include `trace_id` and `span_id` fields. This allows you to jump from a log line to the corresponding trace in your backend.
+Every log line emitted during a traced reconciliation includes `trace_id` and `span_id`. Use them to jump from a log line to its trace in your backend.
 
 Example log output:
 
@@ -224,11 +222,11 @@ Example log output:
 {"level":"info","ts":"...","msg":"Reconciling indexer","trace_id":"abc123...","span_id":"def456..."}
 ```
 
-In Grafana, use the Tempo/Loki integration to correlate logs and traces automatically.
+In Grafana, the Tempo and Loki integration links logs and traces.
 
 ### HTTP Client Spans
 
-All HTTP calls are automatically traced:
+The operator traces every HTTP call:
 
 | Client | Span Name Pattern |
 |--------|-------------------|
@@ -242,13 +240,13 @@ All HTTP calls are automatically traced:
 
 1. Select service: `wazuh-operator`
 2. Filter by operation: `WazuhCluster.Reconcile`
-3. View trace timeline with nested HTTP calls
+3. Open a trace to see its timeline with the nested HTTP calls
 
 ### In Grafana (with Tempo)
 
-1. Go to Explore > Tempo
+1. Go to **Explore > Tempo**
 2. Search: `service.name="wazuh-operator"`
-3. View trace details and service graph
+3. Open the trace details and the service graph
 
 ## Troubleshooting
 
@@ -266,33 +264,33 @@ kubectl get deploy wazuh-operator-controller-manager -n wazuh-operator -o yaml |
 
 ### High Trace Volume
 
-Reduce the sampling ratio to control trace volume:
+Lower the sampling ratio:
 
 ```yaml
 telemetry:
   samplingRatio: "0.1"  # Only sample 10% of traces
 ```
 
-Alternatively, configure sampling rules on your collector side.
+You can also configure sampling rules in your collector.
 
 ## Integration with Prometheus Metrics
 
-OpenTelemetry traces complement Prometheus metrics:
+Traces and Prometheus metrics answer different questions:
 
-| Metric Type | Use Case |
+| Signal | Use case |
 |-------------|----------|
 | **Prometheus** | Aggregated counts, rates, latencies |
 | **OpenTelemetry** | Individual request traces, debugging |
 
-Both can be enabled simultaneously for full observability.
+You can enable both at the same time.
 
 ## Security Considerations
 
-- Use TLS in production (`insecure: false`)
-- Ensure network policies allow egress to collector
-- Traces may contain sensitive resource names - secure your tracing backend
+- Use TLS in production (`insecure: false`).
+- Make sure your network policies allow egress from the operator to the collector.
+- Traces can contain sensitive resource names. Restrict access to your tracing backend.
 
 ## Related Documentation
 
-- [Monitoring](./monitoring.md) - Prometheus metrics integration
-- [Debugging Guide](../troubleshooting/debugging.md) - Troubleshooting techniques
+- [Monitoring](./monitoring.md): Prometheus metrics
+- [Debugging Guide](../troubleshooting/debugging.md): troubleshooting techniques

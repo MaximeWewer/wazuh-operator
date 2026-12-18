@@ -1,24 +1,24 @@
-# Repository Plugins & Keystore
+# Repository Plugins and Keystore
 
-The Wazuh Operator can automatically install OpenSearch repository plugins (S3, GCS, Azure, HDFS) and configure the OpenSearch keystore with secure credentials. This eliminates the need for `allow_insecure_settings` and manual plugin management.
+The Wazuh Operator can install OpenSearch repository plugins (S3, GCS, Azure, HDFS) and load their credentials into the OpenSearch keystore. You no longer need `allow_insecure_settings` or manual plugin installs.
 
 ## How It Works
 
-When `spec.indexer.repositoryPlugins` is configured in your WazuhCluster, the operator adds two init containers to every indexer pod:
+When you set `spec.indexer.repositoryPlugins` in your `WazuhCluster`, the operator adds two init containers to every indexer pod:
 
-1. **install-repository-plugins** - Installs the specified plugins from the OpenSearch plugin registry and persists them to the data PVC
-2. **setup-keystore** - Creates a fresh OpenSearch keystore on every pod restart, populated from the referenced Kubernetes Secrets
+1. **install-repository-plugins** installs the listed plugins from the OpenSearch plugin registry and stores them on the data PVC.
+2. **setup-keystore** creates a fresh OpenSearch keystore at every pod start, filled from the referenced Kubernetes Secrets.
 
-This approach ensures:
+As a result:
 
-- Plugins survive pod restarts (persisted to PVC)
-- Credentials are always up-to-date (keystore rebuilt from Secrets on every restart)
-- No plaintext credentials in OpenSearch settings
-- Coexistence with the Prometheus monitoring plugin
+- Plugins survive pod restarts, because they live on the PVC.
+- Each restart picks up the current Secret values, because the keystore is rebuilt.
+- OpenSearch settings hold no plaintext credentials.
+- The plugins coexist with the Prometheus monitoring plugin.
 
 ## Supported Plugins
 
-| Plugin | Description | Keystore Keys |
+| Plugin | Description | Keystore settings |
 |--------|-------------|---------------|
 | `repository-s3` | Amazon S3 / MinIO | `access_key`, `secret_key` |
 | `repository-gcs` | Google Cloud Storage | `credentials_file` (JSON) |
@@ -81,7 +81,7 @@ data:
 
 ### GCS with Workload Identity
 
-For GCS Workload Identity, omit `credentialsSecret`. The GCS SDK auto-discovers credentials from the pod's ServiceAccount:
+For GCS Workload Identity, omit `credentialsSecret`. The GCS SDK finds the credentials through the pod's ServiceAccount:
 
 ```yaml
 repositoryPlugins:
@@ -113,7 +113,7 @@ stringData:
 
 ### Multiple Backends
 
-You can install multiple plugins simultaneously:
+You can install several plugins at once:
 
 ```yaml
 repositoryPlugins:
@@ -129,7 +129,7 @@ repositoryPlugins:
 
 ### Custom Key Names
 
-Override the default Secret key names:
+To read credentials from other Secret keys, map the default key names to yours:
 
 ```yaml
 repositoryPlugins:
@@ -143,7 +143,7 @@ repositoryPlugins:
 
 ## Using with Snapshot Repositories
 
-Once plugins are installed, create an `OpenSearchSnapshotRepository` with `useKeystore: true`:
+Once the plugins are installed, create an `OpenSearchSnapshotRepository` with `useKeystore: true`:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -162,17 +162,17 @@ spec:
     client: default  # Matches clientName in repositoryPlugins
 ```
 
-The operator will:
+The operator then:
 
-1. Create the repository in OpenSearch referencing the keystore client
-2. Call `/_nodes/reload_secure_settings` to ensure credentials are loaded
-3. Verify the repository is accessible
+1. Creates the repository in OpenSearch, pointing to the keystore client.
+2. Calls `/_nodes/reload_secure_settings` to load the credentials.
+3. Verifies that the repository is reachable (unless `verify: false`).
 
 ## Credential Rotation
 
-Since the keystore is rebuilt from Secrets on every pod restart, updating a Secret's data will take effect on the next pod restart. To force an immediate reload:
+The keystore is rebuilt from the Secrets at every pod start. A Secret change therefore takes effect at the next pod restart. To apply it now:
 
-1. Update the Kubernetes Secret
-2. Perform a rolling restart of the indexer StatefulSet
+1. Update the Kubernetes Secret.
+2. Run a rolling restart of the indexer StatefulSet.
 
-The operator does NOT automatically restart pods when Secrets change (this is by design to avoid disruption).
+The operator does **not** restart pods when Secrets change. This is deliberate, to avoid disruption.

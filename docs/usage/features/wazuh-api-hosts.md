@@ -1,20 +1,22 @@
 # Wazuh Multi-API Hosts Configuration
 
-This guide explains how to configure multiple Wazuh Manager API endpoints in the Dashboard.
+This guide explains how to connect the Wazuh dashboard to several Wazuh Manager APIs.
+
+These settings live in the `WazuhCluster` (Wazuh 4.x) dashboard spec. For Wazuh 5, see [WazuhClusterV5](../CRD-REFERENCE.md#wazuhclusterv5).
 
 ## Overview
 
-The Wazuh Dashboard can connect to multiple Wazuh Manager APIs simultaneously. This is useful for:
+The Wazuh dashboard can connect to several Wazuh Manager APIs at once. Use this for:
 
-- **Multi-cluster monitoring**: Monitor multiple Wazuh clusters from a single dashboard
-- **High availability**: Configure fallback API endpoints
-- **Distributed deployments**: Connect to geographically distributed managers
+- **Multi-cluster monitoring**: monitor several Wazuh clusters from one dashboard
+- **High availability**: configure fallback API endpoints
+- **Distributed deployments**: connect to managers in different locations
 
 ## Configuration
 
 ### Basic Configuration (Default API Endpoint)
 
-For simple deployments, use `defaultApiEndpoint` to automatically configure the dashboard to connect to the manager API:
+For simple deployments, use `defaultApiEndpoint`. The dashboard then connects to the manager API of its own cluster:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -34,11 +36,11 @@ spec:
         runAs: false
 ```
 
-The operator automatically generates the API URL based on the manager service name.
+The operator builds the API URL from the manager Service name. Without `credentialsSecret`, the dashboard uses the `<cluster>-api-credentials` Secret that the operator generates.
 
 ### Multi-API Hosts Configuration
 
-For advanced deployments with multiple API endpoints:
+To declare several API endpoints, use `apiEndpoints`:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -122,19 +124,19 @@ spec:
 
 ### Auto-Generated Credentials
 
-When monitoring with Wazuh exporter is enabled, the operator automatically generates a **20-character random password** with special characters for the Wazuh API.
+The operator generates a **20-character random password** for the Wazuh API and stores it in the `<cluster>-api-credentials` Secret.
 
 ```bash
 # Get auto-generated API password
 kubectl get secret -n wazuh wazuh-api-credentials \
-  -o jsonpath='{.data.password}' | base64 -d
+  -o jsonpath='{.data.api-password}' | base64 -d
 
 # Get API username (always "wazuh")
 kubectl get secret -n wazuh wazuh-api-credentials \
-  -o jsonpath='{.data.username}' | base64 -d
+  -o jsonpath='{.data.api-username}' | base64 -d
 ```
 
-> **Security Note:** The operator never uses hardcoded default passwords like "wazuh". All passwords are cryptographically generated and include at least one special character from: `. * + ? -`
+> **Security Note:** The operator ships no default password such as "wazuh". It generates every password with a cryptographic random source, with at least one lowercase letter, one uppercase letter, one digit and one special character from `. * + ? - @ # $ %`.
 
 For more details, see the [Credentials Management Guide](credentials.md).
 
@@ -180,7 +182,7 @@ credentialsSecretRef:
 
 ## Monitoring Configuration
 
-Configure monitoring settings for the Wazuh plugin:
+Configure the monitoring settings of the Wazuh plugin:
 
 ```yaml
 dashboard:
@@ -196,7 +198,7 @@ dashboard:
 
 ## Health Checks Configuration
 
-Control which health checks are performed:
+Choose which health checks the plugin runs:
 
 ```yaml
 dashboard:
@@ -214,7 +216,7 @@ dashboard:
 
 ## Cron Statistics Configuration
 
-Configure statistics collection:
+Configure the statistics collection:
 
 ```yaml
 dashboard:
@@ -244,7 +246,7 @@ dashboard:
           secretName: wazuh-api-creds
 ```
 
-The dashboard connects to the master API which provides cluster-wide information.
+The dashboard connects to the master API, which serves cluster-wide information.
 
 ### Scenario 2: Multiple Independent Clusters
 
@@ -320,7 +322,7 @@ hosts:
 
 ```bash
 # Check dashboard logs
-kubectl logs -n wazuh -l app.kubernetes.io/component=wazuh-dashboard
+kubectl logs -n wazuh -l app.kubernetes.io/component=dashboard
 
 # Verify manager API is accessible
 kubectl exec -n wazuh wazuh-dashboard-xxx -- \
@@ -343,6 +345,6 @@ kubectl describe pod -n wazuh wazuh-dashboard-xxx
 
 ## See Also
 
-- [Dashboard Configuration](../CRD-REFERENCE.md#wazuhdashboardclusterspec)
+- [Dashboard Configuration](../CRD-REFERENCE.md#dashboardspec)
 - [Monitoring Guide](monitoring.md)
 - [TLS Configuration](tls.md)

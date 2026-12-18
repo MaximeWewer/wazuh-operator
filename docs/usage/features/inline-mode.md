@@ -2,7 +2,9 @@
 
 ## Overview
 
-Inline mode is the **default and recommended** deployment pattern where all cluster components (Manager, Indexer, Dashboard) are defined directly within a single `WazuhCluster` Custom Resource.
+Inline mode is the **default and recommended** deployment pattern. You define all cluster components (manager, indexer, dashboard) in a single `WazuhCluster` custom resource.
+
+This page shows `WazuhCluster` (Wazuh 4.x). `WazuhClusterV5` also holds its components in one resource, with its own fields: see [WazuhClusterV5](../CRD-REFERENCE.md#wazuhclusterv5).
 
 ## Example
 
@@ -39,15 +41,15 @@ spec:
 
 | Benefit | Description |
 |---------|-------------|
-| **Single Resource** | Manage entire cluster as one unit |
-| **Atomic Updates** | All changes applied together |
-| **Simple RBAC** | Only need `WazuhCluster` permissions |
+| **Single Resource** | You manage the entire cluster as one unit |
+| **Atomic Updates** | All changes are applied together |
+| **Simple RBAC** | You only need `WazuhCluster` permissions |
 | **GitOps-Friendly** | One manifest file per cluster |
 | **Easy to Understand** | Clear component hierarchy |
 
 ## When to Use
 
-Inline mode covers **90% of deployment scenarios**:
+Inline mode fits most deployments:
 
 - Standard single-cluster deployments
 - Development and testing environments
@@ -55,26 +57,13 @@ Inline mode covers **90% of deployment scenarios**:
 - Multi-tenant setups (one cluster per namespace)
 - Production clusters with simple topology
 
-## Benefits of Inline Mode
-
-| Feature | Description |
-|---------|-------------|
-| **Configuration** | All in one CR |
-| **Updates** | Atomic |
-| **RBAC** | Cluster-level permissions only |
-| **Complexity** | Low |
-| **CRs Count** | 1 |
-| **Use Case** | All deployments |
-
 ## How It Works
 
-1. **WazuhCluster reconciliation** triggered by CR create/update
-2. **Inline spec extraction** - Reconciler reads `spec.manager`, `spec.indexer`, `spec.dashboard`
-3. **Resource creation** - Operator creates StatefulSets, Services, ConfigMaps, Secrets
-4. **Owner references** - All resources owned by the WazuhCluster CR
-5. **Garbage collection** - Deleting the cluster removes all resources
-
-The operator creates StatefulSets, Services, ConfigMaps, and Secrets directly from the inline specs.
+1. **Reconciliation**: creating or updating the WazuhCluster CR triggers a reconciliation.
+2. **Spec reading**: the reconciler reads `spec.manager`, `spec.indexer` and `spec.dashboard`.
+3. **Resource creation**: the operator creates the StatefulSets, Services, ConfigMaps and Secrets from these specs.
+4. **Owner references**: the WazuhCluster CR owns all these resources.
+5. **Garbage collection**: deleting the cluster removes them.
 
 ## Sample Manifests
 
@@ -92,9 +81,9 @@ kubectl apply -f docs/usage/examples/quick-start/01-minimal-cluster.yaml
 
 ### Components Not Created
 
-**Symptom**: WazuhCluster created but no StatefulSets/Deployments appear
+**Symptom**: the WazuhCluster exists, but no StatefulSet or Deployment appears.
 
-**Solution**: Verify inline specs are present:
+**Solution**: check that the inline specs are present:
 
 ```bash
 kubectl get wazuhcluster -n wazuh -o yaml | grep -E "manager:|indexer:|dashboard:"

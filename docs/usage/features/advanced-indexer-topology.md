@@ -1,10 +1,12 @@
 # Advanced Indexer Topology
 
-The Wazuh Operator supports advanced OpenSearch indexer topology with dedicated node roles, allowing you to deploy production-grade clusters with specialized nodes for different workloads.
+The Wazuh Operator can split the OpenSearch indexer into node pools with dedicated roles. Large production clusters use this to give each workload its own nodes.
+
+Node pools are a `WazuhCluster` (Wazuh 4.x) feature. `WazuhClusterV5` only offers `indexer.replicas`: see [WazuhClusterV5](../CRD-REFERENCE.md#wazuhclusterv5).
 
 ## Overview
 
-OpenSearch clusters can operate in two modes:
+The indexer runs in one of two modes:
 
 | Mode         | Configuration            | Use Case                                                   |
 | ------------ | ------------------------ | ---------------------------------------------------------- |
@@ -15,29 +17,29 @@ OpenSearch clusters can operate in two modes:
 
 ### Use Simple Mode When
 
-- Cluster size is 1-5 nodes
-- Workload is relatively uniform
+- The cluster has 1 to 5 nodes
+- The workload is fairly uniform
 - You want simpler management
-- Resource constraints don't require specialization
+- Your resources don't call for specialized nodes
 
 ### Use Advanced Mode When
 
-- Cluster size exceeds 5 nodes
+- The cluster has more than 5 nodes
 - You need dedicated cluster_manager nodes for stability
-- Hot/warm/cold data tiers are required
-- Different storage classes are needed per node type
-- You want to isolate query coordination from data processing
+- You need hot/warm/cold data tiers
+- Each node type needs its own storage class
+- You want to separate query coordination from data processing
 
 ## Node Roles
 
-OpenSearch 2.x supports the following node roles:
+The operator accepts these OpenSearch 2.x node roles:
 
 | Role                    | Description                                                                         |
 | ----------------------- | ----------------------------------------------------------------------------------- |
 | `cluster_manager`       | Manages cluster state, node membership, and shard allocation (minimum 3 for quorum) |
 | `data`                  | Stores data and executes search/indexing operations                                 |
 | `ingest`                | Pre-processes documents before indexing (parsing, enrichment)                       |
-| `search`                | Dedicated search nodes, reduces load on data nodes                                  |
+| `search`                | Dedicated search nodes that take load off the data nodes                            |
 | `ml`                    | Machine learning workloads                                                          |
 | `remote_cluster_client` | Cross-cluster search capabilities                                                   |
 | `coordinating_only`     | Routes requests to data nodes, aggregates results (no data storage)                 |
@@ -116,7 +118,7 @@ spec:
 
 ## Shard Allocation Awareness
 
-Use node attributes to configure shard allocation awareness for hot/warm/cold data tiers or availability zones:
+Use node attributes to drive shard allocation across hot/warm/cold data tiers or availability zones.
 
 ### Hot/Warm/Cold Tiers
 
@@ -151,9 +153,9 @@ nodePools:
     storageSize: "10Ti"
 ```
 
-The attributes are rendered as `node.attr.<key>: <value>` in opensearch.yml, enabling:
+The operator renders each attribute as `node.attr.<key>: <value>` in `opensearch.yml`. You can then use:
 
-- Index Lifecycle Management (ILM) policies
+- Index State Management (ISM) policies
 - Shard routing based on data temperature
 - Zone-aware shard allocation
 
@@ -182,7 +184,7 @@ nodePools:
 
 ## Per-NodePool Storage Configuration
 
-Each nodePool can have its own storage configuration:
+Each nodePool has its own storage settings:
 
 ```yaml
 nodePools:
@@ -201,7 +203,7 @@ nodePools:
 
 ## Safe Scale-Down with Drain
 
-When scaling down data nodePools, the operator integrates with the drain strategy to safely relocate shards before terminating pods.
+When you scale down a data nodePool, the operator uses the [drain strategy](drain-strategy.md) to relocate the shards before it terminates the pods.
 
 ### Enable Drain for Scale-Down
 
@@ -216,9 +218,9 @@ spec:
 
 ### Scale-Down Behavior
 
-1. **Data nodes**: Shards are relocated to other nodes before pod termination
-2. **Cluster_manager nodes**: Quorum is validated before scale-down (minimum 3 nodes maintained)
-3. **Coordinating nodes**: No drain needed (no shards stored)
+1. **Data nodes**: the shards move to other nodes before the pods terminate.
+2. **cluster_manager nodes**: the operator checks the quorum first and keeps at least 3 nodes.
+3. **Coordinating nodes**: they store no shard, so no drain is needed.
 
 ### Example: Scaling Down Data Nodes
 
@@ -238,7 +240,7 @@ nodePools:
 
 ## Validation Rules
 
-The operator validates nodePool configurations:
+The operator validates the nodePool configuration:
 
 | Rule                   | Description                                                |
 | ---------------------- | ---------------------------------------------------------- |
@@ -312,7 +314,7 @@ nodePools:
 
 ## Monitoring NodePools
 
-NodePool status is available in the cluster status:
+The cluster status reports each nodePool:
 
 ```yaml
 status:
@@ -335,16 +337,16 @@ status:
 
 ## Removing a NodePool
 
-Removing a pool from `spec.indexer.nodePools` does not delete its nodes right away: their data is moved to the remaining pools first.
+When you remove a pool from `spec.indexer.nodePools`, the operator first moves its data to the remaining pools, then deletes its nodes.
 
-1. Preflight: the cluster must be green, the remaining data nodes must hold all the data within 80% of their `storageSize`, and offer enough data nodes for every index's replicas. While a check fails, the pool keeps running, nothing is moved, and a `NodePoolRemovalBlocked` warning event says why.
-2. The pool's nodes are excluded from shard allocation, and its cluster_manager nodes from voting (`NodePoolDraining` event). A `NodePoolDrainStalled` warning is raised when shards are left and none is moving (disk watermarks, allocation filters).
-3. Once they hold no shard and the cluster is green, the StatefulSet is scaled down (`NodePoolDrained`).
-4. Once its pods are gone, the StatefulSet, headless Service and ConfigMap are deleted and the exclusions lifted (`NodePoolDeleted`). The PVCs are kept: delete them when their data is no longer needed.
+1. **Preflight.** The cluster must be green. The remaining data nodes must hold all the data within 80% of their `storageSize`, and be numerous enough for every index's replicas. While a check fails, the pool keeps running and nothing moves. A `NodePoolRemovalBlocked` warning event says why.
+2. **Drain.** The operator excludes the pool's nodes from shard allocation, and its cluster_manager nodes from voting (`NodePoolDraining` event). If shards remain and none is moving (disk watermarks, allocation filters), it raises a `NodePoolDrainStalled` warning.
+3. **Scale-down.** Once the nodes hold no shard and the cluster is green, the operator scales the StatefulSet down (`NodePoolDrained`).
+4. **Deletion.** Once the pods are gone, the operator deletes the StatefulSet, headless Service and ConfigMap, and lifts the exclusions (`NodePoolDeleted`). It keeps the PVCs: delete them when you no longer need their data.
 
 ## Migrating Between Simple and Advanced Mode
 
-Switching `spec.indexer` between `replicas` and `nodePools` migrates the running cluster in place, in either direction, without downtime and without a snapshot: the new nodes join the existing OpenSearch cluster and OpenSearch moves the shards to them.
+Switching `spec.indexer` between `replicas` and `nodePools` migrates the running cluster in place, in either direction. It needs no downtime and no snapshot. The new nodes join the existing OpenSearch cluster, and OpenSearch moves the shards to them.
 
 ```yaml
 # Before: simple mode
@@ -363,16 +365,16 @@ spec:
         storageSize: 100Gi
 ```
 
-The operator then runs these phases, reported in `status.indexerMigration` (and as events on the WazuhCluster):
+The operator then runs these phases. It reports them in `status.indexerMigration` and as events on the WazuhCluster:
 
 | Phase | What happens |
 |-------|--------------|
-| `Blocked` | Preflight checks run; **nothing is changed** while one fails. The failures are in `status.indexerMigration.message` and a `IndexerMigrationBlocked` warning event, and are checked again every 30 seconds |
-| `Joining` | The new StatefulSets are created. Their nodes join the running cluster: they have no `cluster.initial_master_nodes` and use the cluster-wide headless Service as seed host |
-| `TransferringClusterManager` | The old cluster_manager nodes are excluded from voting (`_cluster/voting_config_exclusions`), so a new node is elected and the quorum survives their removal |
-| `Draining` | The old nodes are excluded from shard allocation (`cluster.routing.allocation.exclude._name`) and their shards relocate to the new nodes |
-| `Removing` | Once the old nodes hold no shard and the cluster is green, their StatefulSets are scaled down |
-| `Completed` | The old StatefulSets (and old nodePool Services/ConfigMaps) are deleted and the exclusions lifted |
+| `Blocked` | Preflight checks run, and **nothing changes** while one fails. The failures appear in `status.indexerMigration.message` and an `IndexerMigrationBlocked` warning event. The checks run again every 30 seconds |
+| `Joining` | The operator creates the new StatefulSets. Their nodes join the running cluster: they have no `cluster.initial_master_nodes` and use the cluster-wide headless Service as seed host |
+| `TransferringClusterManager` | The operator excludes the old cluster_manager nodes from voting (`_cluster/voting_config_exclusions`). A new node is elected, and the quorum survives their removal |
+| `Draining` | The operator excludes the old nodes from shard allocation (`cluster.routing.allocation.exclude._name`), and their shards move to the new nodes |
+| `Removing` | Once the old nodes hold no shard and the cluster is green, the operator scales their StatefulSets down |
+| `Completed` | The operator deletes the old StatefulSets (and old nodePool Services/ConfigMaps) and lifts the exclusions |
 
 ```bash
 kubectl get wazuhcluster <name> -o jsonpath='{.status.indexerMigration}' | jq
@@ -383,23 +385,23 @@ kubectl get events --field-selector involvedObject.name=<name> | grep IndexerMig
 
 The migration starts only when all of these pass:
 
-- The old StatefulSets have all their pods ready, and every running indexer pod belongs to the cluster the operator reaches (nodes that bootstrapped a separate cluster are refused).
+- The old StatefulSets have all their pods ready, and every running indexer pod belongs to the cluster the operator reaches. Nodes that bootstrapped a separate cluster are refused.
 - The cluster is green, with no relocating, initializing or unassigned shard.
 - The new topology declares at least one data node and one cluster_manager node.
-- **Disk**: all the data, replicas included, fits within 80% of the new data nodes' `storageSize` (below OpenSearch's default 85% low disk watermark), and the largest shard fits on one new data node.
+- **Disk**: all the data, replicas included, fits within 80% of the new data nodes' `storageSize`, below OpenSearch's default 85% low disk watermark. The largest shard fits on one new data node.
 - Every index's `number_of_replicas` (indices without `auto_expand_replicas`) can be placed: replicas + 1 ≤ new data nodes.
-- No index has an `index.routing.allocation.require` or `include` filter, which the new nodes may not match and which would stop the drain.
+- No index has an `index.routing.allocation.require` or `include` filter. The new nodes may not match it, which would stop the drain.
 - No voting configuration exclusion and no `cluster.routing.allocation.exclude._name` is set, and `cluster.routing.allocation.enable` allows allocation.
 
 ### Rolling back
 
-Switching `spec.indexer` back during a migration reverses it: the exclusions are lifted, and a migration back to the declared topology starts (with its own preflight checks). Data is never removed before it has been moved: until `Removing`, the old nodes still hold every shard they have not handed over.
+Switch `spec.indexer` back during a migration to reverse it. The operator lifts the exclusions and starts a migration back to the declared topology, with its own preflight checks. It never removes data before moving it: until `Removing`, the old nodes still hold every shard they have not handed over.
 
 ### After the migration
 
-- The volumes (PVCs) of the removed nodes are kept. Delete them once their data is no longer needed.
-- Existing indices are spread over all the data nodes. To place them on `hot`/`warm` pools, set node attributes on the pools and an ISM policy that sets `index.routing.allocation.require.<attribute>` (see [Shard Allocation Awareness](#shard-allocation-awareness)).
-- The nodes created by the migration keep their "join" configuration (ConfigMap annotation `wazuh.com/indexer-join-existing-cluster`), so the end of the migration does not restart them.
+- The operator keeps the volumes (PVCs) of the removed nodes. Delete them once you no longer need their data.
+- Existing indices are spread over all the data nodes. To place them on `hot`/`warm` pools, set node attributes on the pools, and an ISM policy that sets `index.routing.allocation.require.<attribute>` (see [Shard Allocation Awareness](#shard-allocation-awareness)).
+- The nodes created by the migration keep their "join" configuration (ConfigMap annotation `wazuh.com/indexer-join-existing-cluster`). The end of the migration therefore does not restart them.
 - During the migration the indexer certificate covers the pods of both topologies.
 
 ## Troubleshooting
@@ -414,20 +416,19 @@ Switching `spec.indexer` back during a migration reverses it: the exclusions are
 
 **Issue**: Cluster health yellow after scale-down
 
-- Verify replica count allows proper shard distribution
-- Check if drain completed successfully
-- Review allocation exclusion settings
+- Check that the index replica count fits the remaining data nodes
+- Check that the drain completed
+- Review the allocation exclusion settings
 
 **Issue**: Validation error "replicas and nodePools are mutually exclusive"
 
-- Remove either `spec.indexer.replicas` or `spec.indexer.nodePools`
-- Cannot use both configurations simultaneously
+- Remove either `spec.indexer.replicas` or `spec.indexer.nodePools`. You cannot set both.
 
 ### Debug Commands
 
 ```bash
 # Check nodePool StatefulSets
-kubectl get sts -l wazuh.com/component=indexer
+kubectl get sts -l app.kubernetes.io/component=indexer
 
 # View OpenSearch cluster health
 kubectl exec <cluster>-indexer-<pool>-0 -- curl -k https://localhost:9200/_cluster/health

@@ -1,17 +1,19 @@
 # TLS Configuration
 
-The Wazuh Operator provides comprehensive TLS management for secure communication between all components.
+The Wazuh Operator encrypts the traffic between all components with TLS, and creates and renews the certificates for you.
+
+This page covers `WazuhCluster` (Wazuh 4.x). For Wazuh 5 certificates, see [WazuhClusterV5](../CRD-REFERENCE.md#wazuhclusterv5).
 
 ## Overview
 
-TLS is enabled by default and supports three modes:
+TLS is enabled by default and supports two modes:
 
-1. **Auto-generated certificates** (default): Operator generates and manages certificates
-2. **Custom certificates**: Bring your own certificates
+1. **Auto-generated certificates** (default): the operator generates and manages the certificates.
+2. **Custom certificates**: you bring your own certificates.
 
 ## Configuration
 
-TLS is configured in the `tls` section of the WazuhCluster spec:
+Configure TLS in the `tls` section of the WazuhCluster spec:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -24,8 +26,8 @@ spec:
     enabled: true
     certConfig:
       # Duration string format (recommended)
-      validity: "365d"           # Node certificate validity
-      renewalThreshold: "30d"    # Renew when expires within this duration
+      indexerValidity: "365d"          # Indexer node certificate validity
+      indexerRenewalThreshold: "30d"   # Renew when expires within this duration
       caValidity: "3650d"        # CA certificate validity (10 years)
       caRenewalThreshold: "60d"  # CA renewal threshold
     hotReload:
@@ -34,7 +36,7 @@ spec:
 
 ### Duration Format
 
-Certificate validity and renewal thresholds can be specified using duration strings:
+Certificate validity and renewal thresholds are duration strings:
 
 | Unit | Example | Description          |
 |------|---------|----------------------|
@@ -49,35 +51,42 @@ Certificate validity and renewal thresholds can be specified using duration stri
 - `24h` - 1 day
 - `30m` - 30 minutes (useful for testing)
 
-> **Note:** Minute and hour granularity is useful for testing certificate renewal scenarios. In production, use day-based durations.
+> **Note:** Minutes and hours help you test certificate renewal. In production, use days.
 
 ## Auto-Generated Certificates
 
-By default, the operator generates a self-signed CA and node certificates.
+By default, the operator generates a self-signed CA and the certificates signed by it.
 
 ### Certificate Configuration
 
-| Field                | Type   | Default      | Description                                             |
-| -------------------- | ------ | ------------ | ------------------------------------------------------- |
-| `country`            | string | `FR`         | X.509 Country                                           |
-| `state`              | string | `Alsace`     | X.509 State                                             |
-| `locality`           | string | `Srasbourg`  | X.509 Locality                                          |
-| `organization`       | string | `Wazuh`      | X.509 Organization                                      |
-| `organizationalUnit` | string | `Wazuh`      | X.509 OU                                                |
-| `commonName`         | string | `admin`      | X.509 Common Name                                       |
-| `validity`           | string | `365d`       | Node certificate validity (duration string)             |
-| `renewalThreshold`   | string | `30d`        | Renew when expires within this duration                 |
-| `caValidity`         | string | `3650d`      | CA certificate validity (duration string)               |
-| `caRenewalThreshold` | string | `60d`        | CA renewal threshold (duration string)                  |
-| `keyAlgorithm`       | string | `RSA`        | Key algorithm: `RSA` or `ECDSA`                         |
-| `ecdsaCurve`         | string | `P256`       | ECDSA curve: `P256`, `P384`, or `P521` (only for ECDSA) |
+| Field                       | Type   | Default         | Description                                             |
+| --------------------------- | ------ | --------------- | ------------------------------------------------------- |
+| `country`                   | string | `US`            | X.509 Country                                           |
+| `state`                     | string | `California`    | X.509 State                                             |
+| `locality`                  | string | `San Francisco` | X.509 Locality                                          |
+| `organization`              | string | `Wazuh`         | X.509 Organization                                      |
+| `organizationalUnit`        | string | `Security`      | X.509 OU                                                |
+| `indexerValidity`           | string | `365d`          | Indexer node certificate validity                       |
+| `indexerRenewalThreshold`   | string | `30d`           | Renew the indexer certificates within this duration of expiry |
+| `adminValidity`             | string | `365d`          | Admin certificate validity                              |
+| `adminRenewalThreshold`     | string | `30d`           | Admin certificate renewal threshold                     |
+| `dashboardValidity`         | string | `365d`          | Dashboard certificate validity                          |
+| `dashboardRenewalThreshold` | string | `30d`           | Dashboard certificate renewal threshold                 |
+| `filebeatValidity`          | string | `365d`          | Filebeat certificate validity                           |
+| `filebeatRenewalThreshold`  | string | `30d`           | Filebeat certificate renewal threshold                  |
+| `caValidity`                | string | `3650d`         | CA certificate validity                                 |
+| `caRenewalThreshold`        | string | `60d`           | CA renewal threshold                                    |
+| `keyAlgorithm`              | string | `RSA`           | Key algorithm: `RSA` or `ECDSA`                         |
+| `ecdsaCurve`                | string | `P256`          | ECDSA curve: `P256`, `P384`, or `P521` (only for ECDSA) |
+
+You cannot set the Common Name. The operator derives it from the certificate type: `<cluster>-ca`, `<cluster>-indexer`, `admin` (required by the OpenSearch security plugin), `<cluster>-dashboard` and `<cluster>-filebeat`.
 
 ### Key Algorithm
 
 The operator supports two key algorithms:
 
-- **RSA** (default): 2048-bit keys, widely compatible with all systems
-- **ECDSA**: Elliptic curve keys, smaller keys with equivalent security
+- **RSA** (default): 2048-bit keys, supported everywhere
+- **ECDSA**: elliptic curve keys, smaller for the same security level
   - **P-256**: ~128 bits security, best performance (default)
   - **P-384**: ~192 bits security, larger keys
   - **P-521**: ~256 bits security, highest level
@@ -95,27 +104,30 @@ tls:
 
 The operator creates the following certificates:
 
-- **Root CA**: Self-signed CA for all certificates
-- **Admin certificate**: For OpenSearch security initialization
-- **Indexer certificates**: Per-node certificates for indexer cluster
-- **Dashboard certificate**: For dashboard HTTPS
-- **Filebeat certificate**: For log shipping to indexer
+- **Root CA**: self-signed CA that signs all the other certificates
+- **Admin certificate**: authenticates `securityadmin.sh` against the OpenSearch security plugin
+- **Indexer certificates**: node certificates for the indexer cluster
+- **Manager certificates**: one for the master, one for the workers
+- **Dashboard certificate**: serves the dashboard over HTTPS
+- **Filebeat certificate**: authenticates log shipping to the indexer
 
 ### Certificate Secrets
 
-Certificates are stored in Kubernetes Secrets:
+The operator stores the certificates in Kubernetes Secrets, with the keys `tls.crt`, `tls.key` and `ca.crt`:
 
-| Secret Name                | Contents                            |
-| -------------------------- | ----------------------------------- |
-| `<cluster>-ca-cert`        | CA certificate and private key      |
-| `<cluster>-admin-cert`     | Admin certificate for securityadmin |
-| `<cluster>-indexer-cert`   | Indexer node certificates           |
-| `<cluster>-dashboard-cert` | Dashboard certificate               |
-| `<cluster>-filebeat-cert`  | Filebeat certificate                |
+| Secret Name                      | Contents                            |
+| -------------------------------- | ----------------------------------- |
+| `<cluster>-ca`                   | CA certificate and private key      |
+| `<cluster>-admin-certs`          | Admin certificate for securityadmin |
+| `<cluster>-indexer-certs`        | Indexer node certificates           |
+| `<cluster>-manager-master-certs` | Manager master certificate          |
+| `<cluster>-manager-worker-certs` | Manager worker certificate          |
+| `<cluster>-dashboard-certs`      | Dashboard certificate               |
+| `<cluster>-filebeat-certs`       | Filebeat certificate                |
 
 ## Hot Reload
 
-Certificate hot reload allows updating certificates without pod restarts.
+Hot reload swaps the indexer certificates without restarting the pods.
 
 ### Configuration
 
@@ -126,7 +138,7 @@ tls:
     forceAPIReload: false # Force the reload API; ignored on Wazuh >= 4.12 (automatic reload, no API)
 ```
 
-> **RBAC Note:** API-based hot reload (Wazuh 4.9.x-4.11.x) requires `pods/exec` permission on the operator ClusterRole. This is included in the default operator RBAC configuration (`config/rbac/role.yaml`).
+> **RBAC Note:** API-based hot reload (Wazuh 4.9.x-4.11.x) needs the `pods/exec` permission on the operator ClusterRole. The default operator RBAC (`config/rbac/role.yaml`) includes it.
 
 ### Version Behavior
 
@@ -135,40 +147,40 @@ tls:
 | 4.9.x-4.11.x | 2.13-2.18    | API-based (`ssl_cert_reload_enabled`)      | `plugins.security.ssl_cert_reload_enabled: true`          |
 | 4.12+         | 2.19+        | Automatic inotify file-based detection     | `plugins.security.ssl.certificates_hot_reload.enabled: true` |
 
-Both methods have been validated to achieve **zero indexer restarts** during certificate renewal.
+Both methods were validated to renew certificates with **zero indexer restarts**.
 
 ### How It Works
 
-1. Operator detects certificate renewal is needed
-2. New certificates are generated and stored in Kubernetes Secrets
-3. Certificate files (`tls.crt`, `tls.key`, `ca.crt`) are mounted as a directory (without `subPath`) to enable Kubernetes automatic secret updates
-4. For Wazuh 4.9.x-4.11.x: After kubelet syncs the new certificates to the pod filesystem, the operator execs into each indexer pod and calls the OpenSearch SSL reload API endpoint. This requires `pods/exec` RBAC permission on the operator ClusterRole.
-5. For Wazuh 4.12+: OpenSearch uses inotify to detect file changes automatically and reloads certificates without any API call
-6. The indexer reloads certificates **without pod restart** (0 restarts observed)
-7. Manager, worker, and dashboard pods are restarted via cert-hash annotation change when certificates are renewed
+1. The operator detects that a certificate needs renewal.
+2. It generates the new certificates and stores them in the Kubernetes Secrets.
+3. The certificate files (`tls.crt`, `tls.key`, `ca.crt`) are mounted as a directory, without `subPath`, so the kubelet updates them in place.
+4. On Wazuh 4.9.x-4.11.x, once the kubelet has synced the new files, the operator execs into each indexer pod and calls the OpenSearch SSL reload API. This needs the `pods/exec` permission.
+5. On Wazuh 4.12+, OpenSearch detects the file changes through inotify and reloads the certificates by itself.
+6. The indexer reloads its certificates **without a pod restart**.
+7. The operator restarts the manager, worker and dashboard pods by changing their cert-hash annotation.
 
 ## Cross-Version Compatibility
 
-The operator supports Wazuh versions 4.9.x through 4.14.x+ with automatic compatibility handling.
+The operator supports Wazuh 4.9.x through 4.14.x and adapts the configuration to each version.
 
 ### Indexer Configuration Paths
 
-The operator uses absolute paths for all certificate references in `opensearch.yml` (e.g., `/usr/share/wazuh-indexer/config/certs/tls.crt`). This ensures compatibility across all Wazuh versions regardless of where `opensearch.path.conf` points.
+The operator writes absolute certificate paths in `opensearch.yml` (for example `/usr/share/wazuh-indexer/config/certs/tls.crt`). They work on every Wazuh version, wherever `opensearch.path.conf` points.
 
 ### Version-Based Configuration Paths
 
-Different Wazuh/OpenSearch versions read configuration from different base directories. The operator uses `UsesIndexerConfigDir()` (threshold: Wazuh 4.14.0 / OpenSearch 2.19) to select the correct single mount path for each version:
+Wazuh versions read their configuration from different base directories. The operator picks the mount path with `UsesIndexerConfigDir()`, whose threshold is Wazuh 4.14.0 (OpenSearch 2.19):
 
 | Version               | Config Base Directory                              |
 | --------------------- | -------------------------------------------------- |
 | Wazuh >= 4.14.0       | `/usr/share/wazuh-indexer/config/`                 |
 | Wazuh < 4.14.0        | `/usr/share/wazuh-indexer/`                        |
 
-The operator mounts configuration files at the appropriate location based on the cluster version. This means you do not need to adjust any configuration when upgrading between Wazuh versions -- the operator handles it automatically.
+The operator mounts the configuration files at the right location for the cluster version. You have nothing to change when you upgrade Wazuh.
 
 ### Filebeat Configuration Strategy
 
-The operator generates a complete `filebeat.yml` via ConfigMap with all values embedded (indexer URL, credentials, SSL certificate paths). The following Filebeat-related environment variables are intentionally **not set** on manager/worker containers:
+The operator generates a complete `filebeat.yml` in a ConfigMap, with the indexer URL, credentials and SSL certificate paths embedded. It deliberately **does not set** these Filebeat environment variables on the manager and worker containers:
 
 - `INDEXER_URL`
 - `INDEXER_USERNAME`
@@ -178,13 +190,13 @@ The operator generates a complete `filebeat.yml` via ConfigMap with all values e
 - `SSL_CERTIFICATE`
 - `SSL_KEY`
 
-**Reason:** The Wazuh container image includes an s6 init script (`1-config-filebeat`) that uses `sed` to modify `filebeat.yml` when these environment variables are set. However, the sed patterns expect the default image format (inline YAML arrays) and will corrupt the operator-generated YAML (which uses multi-line lists). By leaving these env vars unset, the init script skips modifications and the operator-generated configuration is preserved intact.
+**Reason:** the Wazuh image runs an s6 init script, `1-config-filebeat`, that edits `filebeat.yml` with `sed` when these variables are set. Its patterns expect the image's default format (inline YAML arrays), so they corrupt the operator's multi-line lists. With the variables unset, the script leaves the file alone.
 
-The operator uses an init container to copy the generated `filebeat.yml` from the ConfigMap to an emptyDir volume mounted at `/etc/filebeat/`. This ensures the s6 init script `1-config-filebeat` finds the file but does not modify it.
+An init container copies the generated `filebeat.yml` from the ConfigMap to an emptyDir volume mounted at `/etc/filebeat/`. The `1-config-filebeat` script finds the file there and leaves it unchanged.
 
 ## Custom Certificates
 
-Bring your own certificates:
+To bring your own certificates, reference their Secrets:
 
 ```yaml
 tls:
@@ -205,7 +217,7 @@ tls:
 
 ### Secret Format
 
-Custom certificate secrets should contain:
+Each custom certificate Secret must contain:
 
 ```yaml
 apiVersion: v1
@@ -223,28 +235,30 @@ data:
 
 ### Automatic Renewal
 
-The operator automatically renews certificates before expiry based on the threshold settings:
+The operator renews certificates before they expire, based on the thresholds:
 
-- Node certificates: Renewed when `renewalThreshold` duration remains before expiry
-- CA certificates: Renewed when `caRenewalThreshold` duration remains before expiry
+- Indexer, admin, dashboard and Filebeat certificates: renewed when their `*RenewalThreshold` remains before expiry
+- CA certificate: renewed when `caRenewalThreshold` remains before expiry
 
 ### Manual Renewal
 
-To force certificate renewal, delete the certificate secrets:
+To force a renewal, delete the certificate Secret:
 
 ```bash
-kubectl delete secret -n wazuh <cluster>-indexer-cert
+kubectl delete secret -n wazuh <cluster>-indexer-certs
 ```
 
-The operator will regenerate the certificates on the next reconciliation.
+The operator regenerates the certificates on the next reconciliation.
 
 ### CA Renewal Impact
 
-CA renewal requires pod restarts because the trust store must be updated:
+A CA renewal restarts pods, because every component must reload its trust store:
 
-- All indexer pods will be rolled
-- Dashboard pods will be rolled
-- Manager pods will be updated
+- All indexer pods are rolled.
+- Dashboard pods are rolled.
+- Manager pods are updated.
+
+To control when these restarts happen, set `tls.caMaintenance`: `autoRestart` (default `true`), `maintenanceWindows` (cron `schedule`, `duration`, `timezone`) and `maxWaitDuration` (default `7d`).
 
 ## Verifying TLS
 
@@ -252,7 +266,7 @@ CA renewal requires pod restarts because the trust store must be updated:
 
 ```bash
 # View certificate expiry
-kubectl get secret -n wazuh <cluster>-indexer-cert -o jsonpath='{.data.tls\.crt}' | \
+kubectl get secret -n wazuh <cluster>-indexer-certs -o jsonpath='{.data.tls\.crt}' | \
   base64 -d | openssl x509 -noout -dates
 ```
 
