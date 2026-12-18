@@ -40,10 +40,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/yaml"
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
+	"github.com/MaximeWewer/wazuh-operator/internal/wazuh/builder/secrets"
+	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
 )
 
 const (
@@ -168,6 +171,7 @@ func renderGolden(sc goldenScenario) []byte {
 		Spec:       *sc.spec.DeepCopy(),
 	}
 	Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
+	createGoldenAPICredentials(ctx, cluster)
 
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: goldenClusterName, Namespace: ns}}
 	for range goldenReconciles {
@@ -175,7 +179,23 @@ func renderGolden(sc goldenScenario) []byte {
 		// objects generated before that point are what the golden file covers.
 		_, _ = reconciler.Reconcile(ctx, req)
 	}
+	return collectGolden(ctx, ns)
+}
 
+// createGoldenAPICredentials creates the API Secret as the operator does, with a
+// fixed password: the dashboard startup script depends on whether YAML needs it
+// quoted, which a random password does now and then.
+func createGoldenAPICredentials(ctx context.Context, cluster *wazuhv1.WazuhCluster) {
+	secret := secrets.NewAPICredentialsSecretBuilder(cluster.Name, cluster.Namespace).
+		WithCredentials(constants.DefaultWazuhAPIUsername, "Golden.Api-Passw0rd").
+		WithVersion(cluster.Spec.Version).Build()
+	Expect(controllerutil.SetControllerReference(cluster, secret, k8sClient.Scheme())).To(Succeed())
+	Expect(k8sClient.Create(ctx, secret)).To(Succeed())
+}
+
+// collectGolden returns every generated object of the namespace, normalized,
+// as one YAML document keyed by Kind/name.
+func collectGolden(ctx context.Context, ns string) []byte {
 	secrets := goldenSecretValues(ctx, ns)
 	objects := map[string]any{}
 	for _, gvk := range goldenKinds {
@@ -224,6 +244,15 @@ func normalizeGoldenObject(obj map[string]any) {
 	unstructured.RemoveNestedField(obj, "metadata", "generation")
 	unstructured.RemoveNestedField(obj, "spec", "clusterIP")
 	unstructured.RemoveNestedField(obj, "spec", "clusterIPs")
+	// Node ports are allocated at random.
+	if ports, ok, _ := unstructured.NestedSlice(obj, "spec", "ports"); ok {
+		for _, p := range ports {
+			if _, set := p.(map[string]any)["nodePort"]; set {
+				p.(map[string]any)["nodePort"] = "<allocated>"
+			}
+		}
+		_ = unstructured.SetNestedSlice(obj, ports, "spec", "ports")
+	}
 
 	if refs, ok, _ := unstructured.NestedSlice(obj, "metadata", "ownerReferences"); ok {
 		for _, r := range refs {
