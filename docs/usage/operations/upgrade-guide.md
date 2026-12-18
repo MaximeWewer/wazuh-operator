@@ -346,7 +346,8 @@ To move:
 
 1. Upgrade the 4.x cluster to 4.14. The migration only starts from 4.14.
 2. Deploy a `WazuhClusterV5` next to it and wait until it is `Ready`.
-3. Create a `WazuhMigration`. It stops the 4.14 managers, exports the agent ids, names, keys
+3. Create a `WazuhMigration` with `dryRun: true` and read the report in its status. Then delete
+   it and create it again without `dryRun`. It stops the 4.14 managers, exports the agent ids, names, keys
    and groups, and imports them into the Wazuh 5 master. The agents then connect to Wazuh 5
    with their 4.14 key, without enrolling again.
 4. Delete the `WazuhMigration` to go back to 4.14. Once the agents run on Wazuh 5, delete the
