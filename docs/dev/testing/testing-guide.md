@@ -1,6 +1,6 @@
 # Testing Guide
 
-Complete testing guide for the wazuh-operator project.
+How to run and write the tests of the wazuh-operator project.
 
 ## Table of Contents
 
@@ -15,7 +15,7 @@ Complete testing guide for the wazuh-operator project.
 
 ## Prerequisites
 
-- Go 1.26
+- Go 1.27
 - Make
 - Docker
 - kubectl 1.25+
@@ -47,7 +47,7 @@ go test ./internal/... -v
 make test
 
 # Run specific controller tests
-KUBEBUILDER_ASSETS="$(bin/setup-envtest use 1.35.0 -p path)" go test ./controllers -v
+KUBEBUILDER_ASSETS="$(bin/setup-envtest use 1.37.0 -p path)" go test ./controllers -v
 
 # Run a specific test
 go test ./controllers -run TestWazuhCluster -v
@@ -55,28 +55,28 @@ go test ./controllers -run TestWazuhCluster -v
 
 ### Understanding envtest
 
-The operator uses [envtest](https://book.kubebuilder.io/reference/envtest.html) for integration testing with a real Kubernetes API server.
+Integration tests use [envtest](https://book.kubebuilder.io/reference/envtest.html), which runs a real Kubernetes API server.
 
 **How it works:**
 
-1. `make test` downloads Kubernetes binaries via `setup-envtest`
-2. `BeforeSuite` starts a local API server (etcd + kube-apiserver)
-3. Tests create real CRs, StatefulSets, Deployments, etc.
-4. `AfterSuite` stops the API server
+1. `make test` downloads the Kubernetes binaries with `setup-envtest`.
+2. `BeforeSuite` starts a local API server (etcd + kube-apiserver).
+3. Tests create real CRs, StatefulSets, Deployments and other objects.
+4. `AfterSuite` stops the API server.
 
 **Binary locations:**
 
-- Linux/WSL: `~/.local/share/kubebuilder-envtest/k8s/1.35.0-linux-amd64/`
-- macOS: `~/Library/Application Support/io.kubebuilder.envtest/k8s/1.35.0-darwin-amd64/`
+- Linux/WSL: `~/.local/share/kubebuilder-envtest/k8s/1.37.0-linux-amd64/`
+- macOS: `~/Library/Application Support/io.kubebuilder.envtest/k8s/1.37.0-darwin-amd64/`
 
 ### Test Structure
 
 | Type | Location | Framework |
 |------|----------|-----------|
-| Unit tests | `internal/**/*_test.go` | Ginkgo/Gomega |
-| Integration tests | `controllers/*_test.go` | Ginkgo/Gomega + envtest |
-| E2E tests | `test/e2e/*_test.go` | Ginkgo/Gomega |
-| Test samples | `test/samples/*.yaml` | YAML manifests |
+| Unit tests | `internal/**/*_test.go`, `pkg/**/*_test.go` | Go `testing` |
+| Integration tests | `controllers/*_test.go` | Ginkgo/Gomega + envtest, Go `testing` |
+| E2E tests (Wazuh 4.x) | `test/e2e/*_test.go`, `test/e2e/scripts/*.sh` | Ginkgo/Gomega, shell |
+| E2E tests (Wazuh 5) | `test/e2e/wazuh5/*_test.go` | Ginkgo/Gomega, see [e2e-wazuh5.md](../e2e-wazuh5.md) |
 
 ### Writing Tests
 
@@ -102,24 +102,28 @@ var _ = Describe("WazuhCluster Controller", func() {
 
 ### Coverage Goals
 
-Target: **80%+ unit test coverage** (NFR-M1)
+Target: **80%+ unit test coverage** (NFR-M1).
 
 ```bash
-make test  # Coverage shown in output
+make test  # Prints coverage in the output
 ```
 
 ---
 
 ## E2E Tests
 
+This section covers the Wazuh 4.x checks. The Wazuh 5 suite has its own runner (`make test-e2e-wazuh5`), described in [Wazuh 5 end-to-end tests](../e2e-wazuh5.md).
+
+`make test-e2e` runs the deployment and configuration scripts against a deployed cluster. `make test-e2e-full` adds the scaling script.
+
 ### Setup
 
 ```bash
 # Deploy test cluster
-./wazuh-dev deploy S
+./dev_scripts/wazuh-dev.sh deploy S
 
 # Verify deployment
-./wazuh-dev status
+./dev_scripts/wazuh-dev.sh status
 ```
 
 ### Test Scenarios
@@ -214,7 +218,7 @@ kubectl get all -n wazuh  # Should be empty
 
 ## Testing New Code Changes
 
-When testing new code, ensure you're running the **new codebase**, not an old deployment.
+Before you test a change, make sure the cluster runs your **new build** and not an old deployment.
 
 ### Quick Cleanup & Rebuild
 
@@ -252,11 +256,11 @@ minikube image load wazuh-operator:latest --profile wazuh-dev
 
 ### envtest: "etcd: no such file or directory"
 
-Run `make test` instead of `go test ./...`. The Makefile sets up envtest properly.
+Run `make test` instead of `go test ./...`. The Makefile sets up envtest for you.
 
 ### Tests are slow
 
-envtest starts a real API server (~2-3 seconds startup). This is normal for integration tests.
+envtest starts a real API server, which takes about 2-3 seconds. Integration tests are slower for that reason.
 
 ### Operator pod shows old image
 

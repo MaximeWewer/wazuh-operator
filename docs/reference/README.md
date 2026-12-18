@@ -1,26 +1,26 @@
 # Reference Documentation
 
-This directory contains generated reference documentation for AI-assisted development and deep technical understanding of the Wazuh Operator.
+This directory holds generated reference documentation on the internals of the Wazuh Operator. It serves contributors and AI-assisted development.
 
 ## Contents
 
-- **[Project Overview](./project-overview.md)** - Executive summary, tech stack, features, statistics
-- **[Architecture](./architecture.md)** - Complete system design, patterns, component architecture
-- **[Technology Stack](./technology-stack.md)** - Detailed technology decisions and justifications
-- **[Source Tree Analysis](./source-tree-analysis.md)** - Annotated directory structure with descriptions
-- **[Data Models](./data-models.md)** - All 27 CRDs with schemas, relationships, validation
-- **[API Contracts](./api-contracts.md)** - 27 controllers, reconciliation flows, RBAC, patterns
+- **[Project Overview](./project-overview.md)**: summary, tech stack, features, statistics
+- **[Architecture](./architecture.md)**: system design, patterns, component architecture
+- **[Technology Stack](./technology-stack.md)**: technology choices and their reasons
+- **[Source Tree Analysis](./source-tree-analysis.md)**: annotated directory structure
+- **[Data Models](./data-models.md)**: the 40 CRDs (Wazuh 4.x and Wazuh 5) with schemas, relationships, validation
+- **[API Contracts](./api-contracts.md)**: the 36 controllers, reconciliation flows, RBAC, patterns
 
 ## Purpose
 
-These documents provide comprehensive context for:
+Use these documents to:
 
-- Understanding existing architecture
-- Planning new features consistently
-- Generating code following project conventions
-- Implementing changes with full codebase context
+- Understand the existing architecture
+- Plan new features that fit it
+- Write code that follows the project conventions
+- Make changes with the full codebase in mind
 
 ## Related Documentation
 
-- [User Documentation](../usage/README.md) - End-user documentation
-- [Developer Documentation](../dev/README.md) - Developer and contributor documentation
+- [User Documentation](../usage/README.md): end-user documentation
+- [Developer Documentation](../dev/README.md): developer and contributor documentation

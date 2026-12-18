@@ -2,27 +2,32 @@
 
 ## Executive Summary
 
-The Wazuh Operator is a Kubernetes operator built using the Kubebuilder framework that manages the complete lifecycle of Wazuh security monitoring platform deployments on Kubernetes. It follows the operator pattern with declarative resource management through 27 Custom Resource Definitions (CRDs) and 27 reconciliation controllers.
+The Wazuh Operator is a Kubernetes operator built with Kubebuilder. It manages the whole lifecycle of Wazuh deployments on Kubernetes. It follows the operator pattern, with 40 Custom Resource Definitions (CRDs) and 36 reconciliation controllers.
+
+Two product lines share the operator:
+
+- **Wazuh 4.x** (4.9.0 to 4.14.11): `WazuhCluster` and the other `resources.wazuh.com/v1` kinds
+- **Wazuh 5.0** (alpha): `WazuhClusterV5` and the other `resources.wazuh.com/v1alpha1` kinds, implemented in `internal/wazuh5/`
 
 ## Technology Stack
 
 ### Core Technologies
 
-- **Language**: Go 1.26
-- **Framework**: Kubebuilder v4 with controller-runtime v0.23.1
-- **Kubernetes API**: client-go v0.35.1, k8s.io/api v0.35.1
-- **Gateway API**: sigs.k8s.io/gateway-api v1.4.1
-- **Testing**: Ginkgo v2.28.1 + Gomega v1.39.1
-- **Monitoring**: Prometheus (prometheus-operator v0.89.0 APIs, prometheus/client_golang v1.23.2)
-- **Tracing**: OpenTelemetry (OTLP gRPC exporter v1.40.0, otelhttp transport)
-- **Cryptography**: golang.org/x/crypto v0.47.0
+- **Language**: Go 1.27
+- **Framework**: Kubebuilder v4 with controller-runtime v0.25.3
+- **Kubernetes API**: client-go v0.37.4, k8s.io/api v0.37.4
+- **Gateway API**: sigs.k8s.io/gateway-api v1.7.0
+- **Testing**: Ginkgo v2.37.0 + Gomega v1.45.0
+- **Monitoring**: Prometheus (prometheus-operator v0.95.2 APIs, prometheus/client_golang v1.25.0)
+- **Tracing**: OpenTelemetry (OTLP gRPC and HTTP exporters v1.48.0, otelhttp transport)
+- **Cryptography**: golang.org/x/crypto v0.61.0
 
 ### Build & Deployment
 
 - **Build Tool**: Make
-- **Container**: Multi-stage Docker (golang:1.27-alpine → distroless/static:nonroot)
+- **Container**: multi-stage Docker (golang:1.27.5-alpine → distroless/static:nonroot)
 - **Package Manager**: Helm (charts published to GHCR)
-- **Code Generation**: controller-gen v0.20.0
+- **Code Generation**: controller-gen v0.23.0
 
 ## Architecture Pattern
 
@@ -30,11 +35,11 @@ The Wazuh Operator is a Kubernetes operator built using the Kubebuilder framewor
 
 The operator implements the standard Kubernetes operator pattern:
 
-1. **Watch**: Controllers watch Custom Resources via informers
-2. **Compare**: Compare desired state (CR spec) with actual state (running resources)
-3. **Act**: Reconcile differences by creating/updating/deleting Kubernetes resources
-4. **Update**: Report status back to CR
-5. **Requeue**: Schedule next reconciliation
+1. **Watch**: controllers watch Custom Resources through informers.
+2. **Compare**: they compare the desired state (CR spec) with the actual state (running resources).
+3. **Act**: they create, update or delete Kubernetes resources to close the gap.
+4. **Update**: they report the status back to the CR.
+5. **Requeue**: they schedule the next reconciliation.
 
 ### Reconciliation Loop
 
@@ -46,13 +51,14 @@ flowchart TD
         subgraph CRM[Controller Runtime Manager]
             CRM1["Manages controller lifecycle · Shared caches and informers<br/>Leader election · Metrics server · Health checks"]
         end
-        subgraph Controllers[25 Reconciliation Controllers]
-            WCR["WazuhClusterReconciler (Main)<br/>Orchestrates all components · Delegates to helper reconcilers"]
-            CONFIG["Config Controllers (6)<br/>Rules, Decoders, Integrations, Certificates, Filebeat, AgentGroups"]
-            SEC["OpenSearch Security Controllers (5)<br/>Users, Roles, RoleMappings, etc."]
-            IDX["OpenSearch Index Controllers (5)<br/>Indices, Templates, ISM Policies"]
-            BACKUP["Backup/Restore Controllers (4)<br/>Wazuh and OpenSearch backups"]
-            AUTH["Auth Config Controller (1)<br/>LDAP, OIDC, SAML configuration"]
+        subgraph Controllers[36 Reconciliation Controllers]
+            WCR["WazuhClusterReconciler (Wazuh 4.x main)<br/>Orchestrates all components · Delegates to helper reconcilers"]
+            CONFIG["Wazuh Config and RBAC Controllers (11)<br/>Rules, Decoders, CDB lists, Active responses, Integrations,<br/>Certificates, Filebeat, Agent groups, Assignments, Roles, Users"]
+            SEC["OpenSearch Security Controllers (6)<br/>Users, Roles, RoleMappings, Auth config, etc."]
+            IDX["OpenSearch Index Controllers (5)<br/>Indices, Templates, ISM Policies, Snapshot policies"]
+            BACKUP["Backup/Restore Controllers (5)<br/>Wazuh backups, OpenSearch repositories, snapshots, restores"]
+            ALERT["Alerting and Dashboards Controllers (2 files)<br/>Monitors, Notification channels, Saved objects"]
+            V5["Wazuh 5 Controllers (6, alpha)<br/>ClusterV5, Enrollment tokens, Backup/Restore V5, Content, Migration"]
         end
     end
 
@@ -69,18 +75,18 @@ flowchart TD
 
 ## Layered Architecture
 
-### Layer 1: API Layer (`api/v1/`)
+### Layer 1: API Layer (`api/v1/`, `api/v1alpha1/`)
 
 **Purpose**: Define Custom Resource schemas
 
 **Versions**:
 
-- `v1` - Storage version (primary API)
-- `v1` - Still served for backward compatibility
+- `v1`: storage version of the Wazuh 4.x and shared kinds (31 CRDs)
+- `v1alpha1`: Wazuh 5 kinds (9 CRDs, alpha)
 
 **Components**:
 
-- 27 CRD type definitions
+- 40 CRD type definitions
 - Validation markers (Kubebuilder)
 - Status subresources
 - Short names and categories
@@ -106,12 +112,10 @@ flowchart TD
 - Update status conditions
 - Manage requeue intervals
 
-**Key Controller**: `WazuhClusterReconciler`
+**Key Controllers**:
 
-- Orchestrates all components
-- Manages certificate lifecycle
-- Coordinates drain operations
-- Integrates monitoring
+- `WazuhClusterReconciler` (Wazuh 4.x): orchestrates all components, manages the certificate lifecycle, coordinates drain operations, integrates monitoring
+- `WazuhClusterV5Reconciler` (Wazuh 5): deploys Wazuh 5 clusters through `internal/wazuh5/`
 
 ### Layer 3: Business Logic Layer (`internal/`)
 
@@ -121,23 +125,29 @@ flowchart TD
 
 ```text
 internal/
-├── wazuh/                  # Wazuh-specific logic (NO cross-domain imports)
+├── wazuh/                  # Wazuh 4.x logic (no opensearch/ import, except drain → opensearch/topology)
 │   ├── reconciler/         # Helper reconcilers (cluster, manager, worker, rules, etc.)
-│   ├── config/             # Configuration generation (ossec.conf)
-│   ├── builder/            # Resource builders (statefulsets, services, configmaps, etc.)
+│   ├── config/             # Configuration generation (ossec.conf, filebeat.yml)
+│   ├── builder/            # Resource builders (deployments, services, configmaps, cronjobs, etc.)
+│   ├── cdblist/            # CDB list fetch and conversion
 │   ├── drain/              # Drain strategy (ManagerDrainer, rollback, retry)
 │   ├── health/             # Health checks
 │   └── validation/         # Wazuh-specific validation
-├── opensearch/             # OpenSearch-specific logic (NO cross-domain imports)
+├── wazuh5/                 # Wazuh 5 logic (alpha): workloads, credentials, backups, migration
+│   └── content/            # Content Manager API client
+├── opensearch/             # OpenSearch-specific logic (no wazuh/ import)
 │   ├── reconciler/         # Helper reconcilers (indexer, dashboard, security CRDs, etc.)
 │   ├── api/                # OpenSearch REST API clients
 │   ├── config/             # Configuration generation (opensearch.yml, auth configs)
 │   ├── securityconfig/     # Security config structures
 │   ├── security/           # Security synchronization
-│   ├── builder/            # Resource builders (statefulsets, deployments, etc.)
+│   ├── builder/            # Resource builders (indexer StatefulSet, dashboard Deployment, etc.)
+│   ├── dashboards/         # Dashboards saved objects client
 │   ├── drain/              # Indexer drain operations
 │   ├── health/             # Health checks
 │   ├── hotreload/          # Hot reload support
+│   ├── plugins/            # Repository plugins
+│   ├── topology/           # NodePool topology
 │   └── validation/         # OpenSearch-specific validation
 ├── certificates/           # TLS certificate management (cross-cutting)
 │   ├── reconciler/         # CertificateReconciler + hot reload logic
@@ -147,7 +157,7 @@ internal/
 │   └── sans/               # SAN management
 ├── networking/             # Networking (cross-cutting, shared by opensearch+wazuh)
 │   ├── reconciler/         # GatewayReconciler, IngressReconciler
-│   └── builder/            # HTTPRoute, TCPRoute, UDPRoute, Ingress builders
+│   └── builder/            # HTTPRoute, TCPRoute, UDPRoute, Ingress, NetworkPolicy builders
 ├── shared/                 # Cross-cutting shared concerns
 │   ├── affinity/           # Anti-affinity builders (used by both domains)
 │   ├── pdb/                # PodDisruptionBudget builders (used by both domains)
@@ -196,7 +206,7 @@ builder := statefulsets.NewManagerBuilder(name, namespace).
 
 **Builders**:
 
-- **StatefulSets**: Manager, Worker, Indexer
+- **StatefulSets**: Manager master, Workers, Indexer
 - **Deployments**: Dashboard
 - **Services**: ClusterIP, headless
 - **ConfigMaps**: ossec.conf, opensearch.yml, filebeat.yml
@@ -210,7 +220,8 @@ builder := statefulsets.NewManagerBuilder(name, namespace).
 
 - Gateway API reconciliation (HTTPRoute, TCPRoute, UDPRoute)
 - Ingress reconciliation (networkingv1.Ingress)
-- Shared by both wazuh and opensearch domains
+- NetworkPolicy builders
+- Shared by the wazuh and opensearch domains
 
 **Certificates** (`internal/certificates/`):
 
@@ -238,7 +249,7 @@ builder := statefulsets.NewManagerBuilder(name, namespace).
 
 ### Layer 7: Public API Layer (`pkg/`)
 
-**Purpose**: Stable public packages (importable externally, NO `internal/` imports)
+**Purpose**: Stable public packages (importable externally, no `internal/` imports)
 
 **Packages**:
 
@@ -247,22 +258,26 @@ builder := statefulsets.NewManagerBuilder(name, namespace).
 - **`pkg/dns/`**: Cluster domain resolution
 - **`pkg/logging/`**: Structured logging setup
 - **`pkg/version/`**: Operator version and build metadata
-- **`pkg/versions/`**: Wazuh↔OpenSearch version mapping, hot reload support detection
+- **`pkg/versions/`**: Wazuh↔OpenSearch version mapping (`versions.go`: 4.9.0 to 4.14.11; `wazuh5.go`: 5.0.0), hot reload support detection
 
 ## Data Architecture
 
-### Custom Resource Definitions (27 CRDs)
+### Custom Resource Definitions (40 CRDs)
 
-**API Group**: `resources.wazuh.com/v1`
+**API Group**: `resources.wazuh.com`, versions `v1` and `v1alpha1`
 
 **Categories**:
 
 1. **Wazuh Core** (1): WazuhCluster
-2. **Wazuh Config** (8): WazuhRule, WazuhDecoder, WazuhCDBList, WazuhActiveResponse, WazuhIntegration, WazuhCertificate, WazuhFilebeat, WazuhAgentGroup
-3. **Wazuh Backup** (2): WazuhBackup, WazuhRestore
-4. **OpenSearch Security** (6): OpenSearchUser, OpenSearchRole, OpenSearchRoleMapping, OpenSearchActionGroup, OpenSearchTenant, OpenSearchAuthConfig
-5. **OpenSearch Index** (5): OpenSearchIndex, OpenSearchIndexTemplate, OpenSearchComponentTemplate, OpenSearchISMPolicy, OpenSearchSnapshotPolicy
-6. **OpenSearch Backup** (3): OpenSearchSnapshotRepository, OpenSearchSnapshot, OpenSearchRestore
+2. **Wazuh Config** (9): WazuhRule, WazuhDecoder, WazuhCDBList, WazuhActiveResponse, WazuhIntegration, WazuhCertificate, WazuhFilebeat, WazuhAgentGroup, WazuhAgentGroupAssignment
+3. **Wazuh API RBAC** (2): WazuhRole, WazuhUser
+4. **Wazuh Backup** (2): WazuhBackup, WazuhRestore
+5. **OpenSearch Security** (6): OpenSearchUser, OpenSearchRole, OpenSearchRoleMapping, OpenSearchActionGroup, OpenSearchTenant, OpenSearchAuthConfig
+6. **OpenSearch Index** (5): OpenSearchIndex, OpenSearchIndexTemplate, OpenSearchComponentTemplate, OpenSearchISMPolicy, OpenSearchSnapshotPolicy
+7. **OpenSearch Backup** (3): OpenSearchSnapshotRepository, OpenSearchSnapshot, OpenSearchRestore
+8. **OpenSearch Alerting** (2): OpenSearchMonitor, OpenSearchNotificationChannel
+9. **OpenSearch Dashboards** (1): OpenSearchDashboardObject
+10. **Wazuh 5** (9, `v1alpha1`, alpha): WazuhClusterV5, WazuhEnrollmentToken, WazuhBackupV5, WazuhRestoreV5, WazuhIntegrationV5, WazuhDecoderV5, WazuhRuleV5, WazuhKVDB, WazuhMigration
 
 **Common Patterns**:
 
@@ -298,7 +313,7 @@ type Condition struct {
 
 ### WazuhCluster Component
 
-The WazuhCluster CR orchestrates three main components:
+The WazuhCluster CR orchestrates three main components. A WazuhClusterV5 deploys the same three components for Wazuh 5.
 
 ```mermaid
 graph LR
@@ -361,7 +376,7 @@ flowchart TD
 - Automatic renewal (N days before expiry)
 - Hot reload without pod restart (Wazuh 4.9+)
 - Non-blocking rollouts (production mode)
-- Certificate test mode (short-lived certs for testing)
+- Short validity periods for renewal testing (see `docs/dev/testing/certificate-renewal-scenarios.md`)
 
 ### OpenSearch Security Integration
 
@@ -423,8 +438,8 @@ flowchart TD
 ```mermaid
 graph TD
     subgraph NS["Kubernetes Cluster (wazuh-operator namespace)"]
-        DEP["Deployment: wazuh-operator<br/>1 replica (leader election for HA)<br/>Watches CRs cluster-wide<br/>Metrics endpoint :8443 · Health probes :8081"]
-        CR["ClusterRole: wazuh-operator-role<br/>Permissions for all CRs and K8s resources"]
+        DEP["Deployment: wazuh-operator-controller-manager<br/>1 replica (leader election for HA)<br/>Watches CRs cluster-wide<br/>Metrics endpoint :8443 · Health probes :8081"]
+        CR["ClusterRole: wazuh-operator-manager-role<br/>Permissions for all CRs and K8s resources"]
         SA["ServiceAccount: wazuh-operator"]
     end
 ```
@@ -435,7 +450,7 @@ graph TD
 graph TD
     subgraph NS["Kubernetes Cluster (wazuh namespace)"]
         MM["StatefulSet: wazuh-manager-master (1 replica)<br/>PVC: wazuh-data 50Gi · Service: ClusterIP"]
-        MW["StatefulSet: wazuh-manager-worker (2 replicas)<br/>PVC: wazuh-data per pod · Service: Headless"]
+        MW["StatefulSet: wazuh-manager-workers (2 replicas)<br/>PVC: wazuh-data per pod · Service: Headless"]
         IDX["StatefulSet: wazuh-indexer (3 replicas)<br/>PVC: opensearch-data per pod · Service: ClusterIP + Headless"]
         DASH["Deployment: wazuh-dashboard (2 replicas)<br/>Service: ClusterIP · Ingress: optional"]
         MISC["ConfigMaps · Secrets · CronJobs · Jobs"]
@@ -446,8 +461,8 @@ graph TD
 
 ### Unit Tests
 
-- **Framework**: Standard Go testing
-- **Coverage**: Core business logic, utilities
+- **Framework**: standard Go testing
+- **Coverage**: core business logic, utilities
 - **Location**: `*_test.go` files alongside source
 
 ### Integration Tests
@@ -460,23 +475,23 @@ graph TD
 ### End-to-End Tests
 
 - **Framework**: Ginkgo + Gomega
-- **Cluster**: Real Kubernetes cluster
-- **Scope**: Complete workflows (deploy, scale, upgrade, backup/restore)
-- **Location**: `test/e2e/`
+- **Cluster**: real Kubernetes cluster
+- **Scope**: complete workflows (deploy, scale, upgrade, backup/restore)
+- **Location**: `test/e2e/` (Wazuh 4.x) and `test/e2e/wazuh5/` (Wazuh 5, see `docs/dev/e2e-wazuh5.md`)
 
 ### Certificate Testing
 
-- **Test Mode**: Short-lived certificates (5 min validity)
-- **Scenario**: Certificate renewal, hot reload, rollout coordination
+- **Setup**: short validity periods set in the WazuhCluster spec (for example `validity: "1h"`)
+- **Scenario**: certificate renewal, hot reload, rollout coordination
 - **Documentation**: `docs/dev/testing/certificate-renewal-scenarios.md`
 
 ## Security Considerations
 
 ### RBAC
 
-- Operator uses ClusterRole with least-privilege permissions
-- Separate ServiceAccount per operator instance
-- No cluster-admin required
+- The operator uses a ClusterRole with least-privilege permissions
+- Each operator instance has its own ServiceAccount
+- The operator does not need cluster-admin
 
 ### Secrets Management
 
@@ -504,9 +519,9 @@ graph TD
 - **Exporter**: Prometheus client_golang
 - **Endpoint**: HTTPS :8443/metrics (or HTTP :8080)
 - **Metrics**:
-  - `wazuh_reconcile_total`: Reconciliation count
-  - `wazuh_reconcile_errors_total`: Error count
-  - `wazuh_reconcile_duration_seconds`: Reconciliation duration
+  - `wazuh_operator_reconciler_reconciliations_total`: reconciliation count
+  - `wazuh_operator_reconciler_errors_total`: error count
+  - `wazuh_operator_reconciler_reconciliation_duration_seconds`: reconciliation duration
   - Standard controller-runtime metrics
 
 ### ServiceMonitors
@@ -524,7 +539,7 @@ graph TD
 ### Distributed Tracing
 
 - **Framework**: OpenTelemetry SDK
-- **Exporter**: OTLP gRPC
+- **Exporter**: OTLP gRPC (default) or HTTP (`OTEL_EXPORTER_OTLP_PROTOCOL`)
 - **Instrumented Components**:
   - Wazuh API calls (HTTP transport wrapper)
   - OpenSearch API calls (HTTP transport wrapper)
@@ -573,7 +588,8 @@ curl http://localhost:8081/readyz?verbose
 - Requeue intervals based on state:
   - Normal: 30s
   - Rollout: 5s
-  - Drain: 10s
+  - Drain or rolling restart: 10s
+  - WazuhClusterV5: 20s while progressing, 5 minutes once ready
 - Exponential backoff on errors
 
 ### Resource Management
@@ -585,7 +601,7 @@ curl http://localhost:8081/readyz?verbose
 
 ### Adding New CRDs
 
-1. Define types in `api/v1/`
+1. Define types in `api/v1/` (or `api/v1alpha1/` for a Wazuh 5 kind)
 2. Generate code and manifests
 3. Create controller
 4. Add reconciler logic
@@ -599,7 +615,8 @@ curl http://localhost:8081/readyz?verbose
 
 ### Webhooks
 
-Two webhooks are implemented:
+Three kinds have webhooks:
 
-- **WazuhCluster** (`api/v1/wazuhcluster_webhook.go`): Validation webhook (spec validation, TLS config) and defaulting webhook (TLS defaults, replica defaults)
-- **OpenSearchAuthConfig** (`api/v1/opensearchauthconfig_webhook.go`): Validation webhook for authentication configuration
+- **WazuhCluster** (`api/v1/wazuhcluster_webhook.go`): validation webhook (spec validation, TLS config) and defaulting webhook (TLS defaults, replica defaults)
+- **OpenSearchAuthConfig** (`api/v1/opensearchauthconfig_webhook.go`): validation webhook for the authentication configuration
+- **WazuhAgentGroupAssignment** (`api/v1/wazuhagentgroupassignment_webhook.go`): validation webhook

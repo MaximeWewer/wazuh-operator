@@ -1,13 +1,14 @@
 # Reconciliation Flow
 
-This document describes how the WazuhCluster reconciliation loop works.
+This page describes the `WazuhCluster` (Wazuh 4.x) reconciliation loop. The Wazuh 5 loop lives in `controllers/wazuhclusterv5_controller.go` and `internal/wazuh5/`.
 
 ## Overview
 
-The reconciliation loop is triggered when:
+The reconciliation loop runs when:
 
 - A WazuhCluster resource is created, updated, or deleted
 - A watched child resource (StatefulSet, Service, etc.) changes
+- A watched content resource (WazuhRule, WazuhDecoder, WazuhCDBList, etc.) changes
 - A requeue timer fires (default: 30 seconds)
 
 ## Main Reconciliation Flow
@@ -17,16 +18,20 @@ flowchart TD
     A["Reconcile() Entry Point<br/>(wazuhcluster_controller.go)"]
     B["1. Fetch WazuhCluster<br/>Get from cache · Handle not found"]
     C["2. Handle Deletion<br/>Check DeletionTimestamp · Run finalizers · Clean up resources"]
-    D["3. Reconcile Certificates<br/>Check CA/node certs expiry · Return cert hashes"]
-    E["4. Reconcile Indexer<br/>Build ConfigMap, Secrets, Service, StatefulSet"]
-    F["5. Reconcile Manager Master<br/>Build ConfigMap, Secrets, Service, StatefulSet"]
-    G["6. Reconcile Manager Workers<br/>Build ConfigMap, Secrets, Service, StatefulSet"]
-    H["7. Reconcile Dashboard<br/>Build ConfigMap, Service, Deployment"]
-    I["8. Reconcile Log Rotation CronJob<br/>Check if logRotation.enabled"]
-    J["9. Update Status<br/>Set phase · Update component statuses · Set conditions"]
-    K["10. Return Result<br/>Requeue after 30s default · Immediate requeue on error"]
+    D["3. Indexer Topology Migration<br/>Simple mode ↔ nodePools"]
+    E["4. Reconcile Certificates<br/>Check CA/node certs expiry · Return cert hashes"]
+    F["5. Reconcile Indexer<br/>Dry-run and scale-down drain · ConfigMap, Secrets, Service, StatefulSet"]
+    G["6. Security Initialization<br/>After the indexer is up"]
+    H["7. Reconcile Manager Master and Workers<br/>Worker drain · ConfigMap, Secrets, Service, StatefulSets"]
+    I["8. Reconcile CronJobs<br/>Log rotation · Agent purge"]
+    J["9. Reconcile Dashboard<br/>ConfigMap, Service, Deployment"]
+    K["10. Credential Rotation<br/>Wazuh API and authd passwords"]
+    L["11. Monitoring and Networking<br/>ServiceMonitors · Gateway API routes · Ingress · NetworkPolicy"]
+    M["12. Rolling Restarts<br/>Quorum-safe indexer and manager restarts"]
+    N["13. Update Status<br/>Set phase · Update component statuses · Set conditions"]
+    O["14. Return Result<br/>Requeue after 30s · 5s with pending rollouts · 10s during rolling restarts"]
 
-    A --> B --> C --> D --> E --> F --> G --> H --> I --> J --> K
+    A --> B --> C --> D --> E --> F --> G --> H --> I --> J --> K --> L --> M --> N --> O
 ```
 
 ## Certificate Reconciliation Sub-flow
@@ -47,11 +52,11 @@ flowchart TD
 
 ## Spec Hash Change Detection
 
-Each component uses a **spec hash** to detect configuration changes and trigger rolling updates.
-When any tracked field changes, the hash changes and the StatefulSet/Deployment pod template
-annotation is updated. For StatefulSets (which use `RollingUpdate` strategy by default), Kubernetes
-automatically performs rolling restarts when the pod template changes. For Deployments (dashboard),
-Kubernetes performs a standard rolling restart.
+Each component computes a **spec hash** to detect configuration changes and trigger rolling updates.
+When a tracked field changes, the hash changes and the operator updates the pod template annotation
+of the StatefulSet or Deployment. StatefulSets use the `RollingUpdate` strategy by default, so
+Kubernetes restarts their pods one by one when the pod template changes. The dashboard Deployment
+gets a standard rolling restart.
 
 ### Tracked Fields by Component
 
@@ -85,15 +90,15 @@ Kubernetes performs a standard rolling restart.
 
 ### Additional Change Detection
 
-Beyond the spec hash, reconcilers also detect changes via:
+Reconcilers also detect changes through:
 
-- **Config hash**: Computed from ConfigMap data (ossec.conf, filebeat.yml, etc.)
-- **Cert hash**: Computed from TLS certificate secrets
-- **Annotation comparison**: Direct comparison via `utils.HashMap()` for StatefulSet and pod template annotations
+- **Config hash**: computed from ConfigMap data (ossec.conf, filebeat.yml, etc.)
+- **Cert hash**: computed from the TLS certificate secrets
+- **Annotation comparison**: `utils.HashMap()` compares StatefulSet and pod template annotations
 
 ## Credential Recovery Flow
 
-When PVCs survive CR deletion, the operator detects and recovers from credential mismatches:
+PVCs can survive the deletion of a CR. The operator then detects the credential mismatch and recovers:
 
 ```mermaid
 flowchart TD
@@ -117,9 +122,10 @@ flowchart TD
 ```
 
 Key points:
-- `securityadmin.sh` authenticates using **TLS admin certificates**, not passwords
-- The dashboard is restarted via annotation patch to escape CrashLoopBackOff
-- On the next reconciliation cycle, the REST API succeeds with the new passwords
+
+- `securityadmin.sh` authenticates with the **TLS admin certificates**, so it does not need the old passwords.
+- An annotation patch restarts the dashboard to get it out of CrashLoopBackOff.
+- On the next reconciliation, the REST API call succeeds with the new passwords.
 
 ## Resource Creation Pattern
 
@@ -156,11 +162,15 @@ func (r *Reconciler) reconcileComponent(ctx context.Context, cluster *v1.WazuhCl
 }
 ```
 
+The sketch above simplifies the update step. StatefulSets and Deployments are not replaced as a whole: server-defaulted immutable fields would make the update fail. The reconcilers read the current object and merge the mutable fields into it with `patch.MergeStatefulSetUpdate` and `patch.MergeDeploymentUpdate` (`internal/shared/patch/merge.go`).
+
 ## Requeue Behavior
 
 | Situation                  | Requeue Delay       |
 | -------------------------- | ------------------- |
 | Successful reconciliation  | 30 seconds          |
+| Pending rollout            | 5 seconds           |
+| Rolling restart or drain   | 10 seconds          |
 | Component not ready        | 10 seconds          |
 | Transient error            | Exponential backoff |
 | Certificate renewal needed | Immediate           |
@@ -170,18 +180,16 @@ func (r *Reconciler) reconcileComponent(ctx context.Context, cluster *v1.WazuhCl
 The controller watches:
 
 - WazuhCluster (primary)
-- StatefulSets (owned)
-- Deployments (owned)
-- Services (owned)
-- ConfigMaps (owned)
-- Secrets (owned)
-- CronJobs (owned)
+- StatefulSets, Deployments, Services, ConfigMaps, Secrets and Ingresses (owned)
+- HTTPRoutes, TCPRoutes and UDPRoutes (owned, when the Gateway API CRDs are installed)
+- Key indexer Secrets, even when another tool such as Helm owns them
+- WazuhRule, WazuhDecoder, WazuhAgentGroup, WazuhIntegration, WazuhCDBList, WazuhActiveResponse and OpenSearchAuthConfig
 
-Changes to any watched resource trigger reconciliation.
+A change to any watched resource triggers a reconciliation.
 
 ## Status Updates
 
-Status is updated at the end of each reconciliation:
+The controller updates the status at the end of each reconciliation:
 
 ```go
 cluster.Status.Phase = v1.ClusterPhaseRunning

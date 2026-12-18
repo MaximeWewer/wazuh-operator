@@ -1,10 +1,12 @@
 # Operator Design
 
-This document describes the overall architecture and design decisions of the Wazuh Operator.
+This page describes the architecture and design decisions of the Wazuh Operator.
 
 ## Overview
 
-The Wazuh Operator is a Kubernetes operator built with Kubebuilder v4 that manages Wazuh security platform deployments. It follows the operator pattern to provide declarative management of Wazuh clusters.
+The Wazuh Operator is a Kubernetes operator built with Kubebuilder v4. It manages Wazuh deployments declaratively, following the operator pattern.
+
+It runs 36 controllers over 40 CRDs. Wazuh 4.x clusters use `WazuhCluster` and the `v1` kinds. Wazuh 5.0 clusters use `WazuhClusterV5` and the `v1alpha1` kinds; this support is alpha.
 
 ## Architecture
 
@@ -40,46 +42,61 @@ flowchart TD
 
 ### WazuhCluster Controller
 
-The main controller that orchestrates all components:
+The main controller orchestrates every component of a Wazuh 4.x cluster:
 
 - **Location**: `controllers/wazuhcluster_controller.go`
 - **Delegates to**: `internal/wazuh/reconciler/`, `internal/opensearch/reconciler/`, `internal/certificates/reconciler/`, `internal/networking/reconciler/`
 - **Responsibilities**:
-  - Reconcile certificate secrets (via `CertificateReconciler`)
-  - Deploy Indexer (OpenSearch) StatefulSet (via `IndexerReconciler`)
-  - Deploy Manager (master + workers) StatefulSets (via `ClusterReconciler`)
-  - Deploy Dashboard Deployment (via `DashboardReconciler`)
-  - Create Services, ConfigMaps, PVCs
-  - Manage Gateway API routes and Ingress resources (via `GatewayReconciler`, `IngressReconciler`)
-  - Manage Log Rotation CronJob
-  - Manage Monitoring resources (via `MonitoringReconciler`)
+  - Reconcile the certificate secrets (`CertificateReconciler`)
+  - Deploy the indexer (OpenSearch) StatefulSet (`IndexerReconciler`)
+  - Deploy the manager master and worker StatefulSets (`ClusterReconciler`)
+  - Deploy the dashboard Deployment (`DashboardReconciler`)
+  - Create Services, ConfigMaps and PVCs
+  - Manage Gateway API routes and Ingress resources (`GatewayReconciler`, `IngressReconciler`)
+  - Manage the log rotation CronJob
+  - Manage the monitoring resources (`MonitoringReconciler`)
+
+### WazuhClusterV5 Controller (alpha)
+
+- **Location**: `controllers/wazuhclusterv5_controller.go`
+- **Delegates to**: `internal/wazuh5/`
+- **Companion controllers**: `WazuhEnrollmentToken`, `WazuhBackupV5`, `WazuhRestoreV5`, `WazuhMigration`, and the content kinds (`WazuhIntegrationV5`, `WazuhDecoderV5`, `WazuhRuleV5`, `WazuhKVDB`) in `controllers/wazuhcontentv5_controller.go`
 
 ### OpenSearch CRD Controllers
 
-Controllers for managing OpenSearch security and index management:
+These controllers manage OpenSearch security, index management, snapshots and alerting:
 
 - **Location**: `controllers/opensearch*_controller.go` → delegates to `internal/opensearch/reconciler/`
 - **CRDs Managed**:
   - OpenSearchUser, OpenSearchRole, OpenSearchRoleMapping
   - OpenSearchTenant, OpenSearchActionGroup
+  - OpenSearchAuthConfig
   - OpenSearchIndexTemplate, OpenSearchComponentTemplate
-  - OpenSearchISMPolicy, OpenSearchSnapshotPolicy, OpenSearchIndex
+  - OpenSearchISMPolicy, OpenSearchIndex
+  - OpenSearchSnapshotRepository, OpenSearchSnapshotPolicy, OpenSearchSnapshot, OpenSearchRestore
+  - OpenSearchMonitor, OpenSearchNotificationChannel
+  - OpenSearchDashboardObject
 
 ### Wazuh Config Controllers
 
-Controllers for managing Wazuh detection rules and decoders:
+These controllers manage Wazuh 4.x content, API access and backups:
 
 - **Location**: `controllers/wazuh*_controller.go` → delegates to `internal/wazuh/reconciler/`
 - **CRDs Managed**:
-  - WazuhRule - Custom detection rules
-  - WazuhDecoder - Custom log decoders
-  - WazuhIntegration - Custom integrations (script + ossec.conf `<integration>` block)
+  - WazuhRule: custom detection rules
+  - WazuhDecoder: custom log decoders
+  - WazuhCDBList: CDB lists
+  - WazuhIntegration: custom integrations (script + ossec.conf `<integration>` block)
+  - WazuhActiveResponse: active response commands
+  - WazuhAgentGroup, WazuhAgentGroupAssignment: agent groups
+  - WazuhRole, WazuhUser: Wazuh API RBAC
+  - WazuhBackup, WazuhRestore, WazuhCertificate, WazuhFilebeat
 
 ## Design Patterns
 
 ### Config vs Builder Separation
 
-The codebase separates domain logic from infrastructure:
+The codebase keeps domain logic apart from infrastructure:
 
 ```text
 internal/{wazuh,opensearch}/
@@ -96,7 +113,7 @@ internal/{wazuh,opensearch}/
 
 ### Resource Building
 
-Resources are built using the builder pattern:
+Builders create the Kubernetes resources:
 
 ```go
 // Example: Building a ConfigMap
@@ -108,7 +125,7 @@ configMap := configmaps.NewManagerConfigMapBuilder(name, namespace).
 
 ### Status Management
 
-Status updates use conditions for rich status reporting:
+Status updates use conditions to report detailed state:
 
 ```go
 // Set condition
@@ -122,9 +139,10 @@ conditions.SetCondition(&cluster.Status.Conditions, metav1.Condition{
 
 ## API Groups
 
-**Primary Group**: `resources.wazuh.com/v1`
+All CRDs share the `resources.wazuh.com` group, in two versions:
 
-All CRDs use this single API group for consistency.
+- `resources.wazuh.com/v1`: Wazuh 4.x and shared kinds
+- `resources.wazuh.com/v1alpha1`: Wazuh 5 kinds (`WazuhClusterV5`, `WazuhEnrollmentToken`, `WazuhBackupV5`, `WazuhRestoreV5`, `WazuhIntegrationV5`, `WazuhDecoderV5`, `WazuhRuleV5`, `WazuhKVDB`, `WazuhMigration`)
 
 ## Labels and Annotations
 
@@ -147,33 +165,36 @@ wazuh.com/config-hash: "sha256:..." # ConfigMap hash for rollout triggers
 
 ## Error Handling
 
-1. **Transient Errors**: Requeue with exponential backoff
-2. **Permanent Errors**: Update status with error condition
-3. **Conflict Errors**: Retry with fresh resource version
+1. **Transient errors**: requeue with exponential backoff.
+2. **Permanent errors**: set an error condition in the status.
+3. **Conflict errors**: retry with a fresh resource version.
 
 ## Metrics
 
-The operator exposes Prometheus metrics:
+The operator exposes Prometheus metrics, among them:
 
-- `wazuh_cluster_reconcile_total` - Total reconciliations
-- `wazuh_cluster_reconcile_errors_total` - Reconciliation errors
-- `wazuh_cluster_reconcile_duration_seconds` - Reconciliation duration
+- `wazuh_operator_reconciler_reconciliations_total`: total reconciliations
+- `wazuh_operator_reconciler_errors_total`: reconciliation errors
+- `wazuh_operator_reconciler_reconciliation_duration_seconds`: reconciliation duration
+
+See `internal/metrics/` for the full list.
 
 ## Domain Separation
 
-The codebase enforces strict domain separation:
+The codebase keeps the domains apart:
 
-- `internal/wazuh/` does **NOT** import from `internal/opensearch/` and vice-versa
+- `internal/wazuh/` and `internal/opensearch/` do not import each other. One exception remains: `internal/wazuh/drain/` imports `internal/opensearch/topology`.
+- `internal/wazuh5/` holds the Wazuh 5 code. It reuses a few Wazuh 4.x builders (HPA, jobs).
 - Cross-cutting concerns live in shared packages:
   - `internal/certificates/`: TLS certificate management (reconciler + generation)
   - `internal/networking/`: Gateway API and Ingress reconciliation + builders
-  - `internal/shared/`: Affinity, PDB, drain state machine, config, storage, patch
+  - `internal/shared/`: affinity, PDB, drain state machine, config, storage, patch
   - `internal/validation/`: CRD validation logic
 - `pkg/` contains only stable public APIs (constants, config, dns, logging, version, versions)
 - `pkg/` **NEVER** imports from `internal/`
 
 ## Future Improvements
 
-1. **Webhooks**: Admission webhooks for validation
-2. **Multi-cluster**: Federation support
-3. **OLM**: OperatorHub integration
+1. **More webhooks**: only `WazuhCluster`, `OpenSearchAuthConfig` and `WazuhAgentGroupAssignment` have a validation webhook today.
+2. **Multi-cluster**: federation support.
+3. **OLM**: OperatorHub integration.

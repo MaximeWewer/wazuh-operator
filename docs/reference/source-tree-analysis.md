@@ -4,7 +4,7 @@
 
 ```text
 wazuh-operator/
-├── api/v1/                                        # CRD Type Definitions - v1 Storage Version (28 files)
+├── api/v1/                                        # CRD Type Definitions - Wazuh 4.x and shared kinds (v1 storage version)
 │   ├── wazuhcluster_types.go                      # Main orchestrating CRD
 │   ├── wazuhrule_types.go                         # Rule management CRD
 │   ├── wazuhdecoder_types.go                      # Decoder management CRD
@@ -12,6 +12,13 @@ wazuh-operator/
 │   ├── wazuhfilebeat_types.go                     # Filebeat config CRD
 │   ├── wazuhbackup_types.go                       # Wazuh backup CRD
 │   ├── wazuhrestore_types.go                      # Wazuh restore CRD
+│   ├── wazuhcdblist_types.go                      # CDB list CRD
+│   ├── wazuhactiveresponse_types.go               # Active response CRD
+│   ├── wazuhintegration_types.go                  # Integration CRD
+│   ├── wazuhagentgroup_types.go                   # Agent group CRD
+│   ├── wazuhagentgroupassignment_types.go         # Agent group assignment CRD
+│   ├── wazuhrole_types.go                         # Wazuh API role CRD
+│   ├── wazuhuser_types.go                         # Wazuh API user CRD
 │   ├── opensearchuser_types.go                    # OpenSearch user CRD
 │   ├── opensearchrole_types.go                    # OpenSearch role CRD
 │   ├── opensearchrolemapping_types.go             # Role mapping CRD
@@ -26,13 +33,23 @@ wazuh-operator/
 │   ├── opensearchsnapshot_types.go                # Manual snapshot CRD
 │   ├── opensearchrestore_types.go                 # OpenSearch restore CRD
 │   ├── opensearchauthconfig_types.go              # Auth config CRD
+│   ├── opensearchalerting_types.go                # Monitor and notification channel CRDs
+│   ├── opensearchdashboardobject_types.go         # Dashboards saved object CRD
 │   ├── nodepool_types.go                          # NodePool for advanced indexer topology
 │   ├── opensearch_shared_types.go                 # Shared OpenSearch types (ClusterSettings, WazuhPluginConfig)
 │   ├── common_types.go                            # Common shared types
 │   ├── shared_types.go                            # Shared specifications
 │   ├── groupversion_info.go                       # API group registration
-│   ├── wazuhcluster_webhook.go                    # Webhook handlers
+│   ├── *_webhook.go                               # Webhooks (WazuhCluster, OpenSearchAuthConfig, WazuhAgentGroupAssignment)
 │   └── zz_generated.deepcopy.go                   # Generated DeepCopy methods
+│
+├── api/v1alpha1/                                  # CRD Type Definitions - Wazuh 5 kinds (alpha)
+│   ├── wazuhclusterv5_types.go                    # WazuhClusterV5
+│   ├── wazuhenrollmenttoken_types.go              # WazuhEnrollmentToken
+│   ├── wazuhbackupv5_types.go                     # WazuhBackupV5, WazuhRestoreV5
+│   ├── wazuhcontentv5_types.go                    # WazuhIntegrationV5, WazuhDecoderV5, WazuhRuleV5, WazuhKVDB
+│   ├── wazuhmigration_types.go                    # WazuhMigration (4.14 to 5.0)
+│   └── groupversion_info.go                       # API group registration
 │
 ├── internal/                                      # Internal Implementation
 │   ├── wazuh/                                     # Wazuh-specific logic
@@ -41,20 +58,26 @@ wazuh-operator/
 │   │   │   ├── manager_reconciler.go              # Manager struct (used by cluster reconciler)
 │   │   │   ├── worker_reconciler.go               # Worker drain operations
 │   │   │   ├── rule_reconciler.go                 # Rule deployment
+│   │   │   ├── cdblist_reconciler.go              # CDB list deployment and reload
 │   │   │   ├── decoder_reconciler.go              # Decoder deployment
 │   │   │   ├── filebeat_reconciler.go             # Filebeat config
 │   │   │   ├── backup_reconciler.go               # Backup job management
 │   │   │   └── restore_reconciler.go              # Restore job management
 │   │   ├── config/                                # Wazuh configuration generation
-│   │   │   └── wazuh_config_builder.go            # ossec.conf generation
+│   │   │   ├── ossec_conf.go                      # ossec.conf generation
+│   │   │   └── filebeat_config.go                 # filebeat.yml generation
 │   │   ├── builder/                               # Wazuh resource builders
-│   │   │   ├── statefulsets/                      # StatefulSet builders (manager, worker)
+│   │   │   ├── deployments/                       # StatefulSet builders (manager master, workers)
 │   │   │   ├── services/                          # Service builders
 │   │   │   ├── configmaps/                        # ConfigMap builders
+│   │   │   ├── cronjobs/                          # CronJob builders (log rotation, agent purge)
 │   │   │   ├── jobs/                              # Job builders (backup/restore)
+│   │   │   ├── hpa/                               # HorizontalPodAutoscaler builders
+│   │   │   ├── secrets/                           # Secret builders
 │   │   │   └── pvc/                               # PVC builders
+│   │   ├── cdblist/                               # CDB list fetch and conversion
 │   │   ├── drain/                                 # Drain strategy for safe scale-down
-│   │   │   ├── drain.go                           # ManagerDrainer coordinator
+│   │   │   ├── manager_drain.go                   # ManagerDrainer coordinator
 │   │   │   ├── rollback.go                        # Rollback manager
 │   │   │   └── retry.go                           # Retry manager
 │   │   ├── health/                                # Wazuh health checks
@@ -92,7 +115,7 @@ wazuh-operator/
 │   │   │   ├── auth_oidc.go                       # OIDC auth config
 │   │   │   ├── auth_saml.go                       # SAML auth config
 │   │   │   └── auth_config.go                     # Auth domain config
-│   │   ├── security_config/                       # Security config structures
+│   │   ├── securityconfig/                        # Security config structures
 │   │   │   ├── users.go                           # Internal users struct
 │   │   │   ├── roles.go                           # Roles struct
 │   │   │   ├── role_mappings.go                   # Role mappings struct
@@ -100,10 +123,15 @@ wazuh-operator/
 │   │   │   ├── tenants.go                         # Tenants struct
 │   │   │   └── reconciler_bindings.go             # Security config reconciler
 │   │   ├── security/                              # Security synchronization
-│   │   │   └── synchronizer.go                    # Sync security config to cluster
+│   │   │   ├── synchronizer.go                    # Sync security config to cluster
+│   │   │   └── securityadmin.go                   # securityadmin.sh execution
+│   │   ├── topology/                              # NodePool topology
+│   │   ├── drain/                                 # Indexer drain (shard relocation)
+│   │   ├── hotreload/                             # Certificate hot reload API
+│   │   ├── plugins/                               # Repository plugins
+│   │   ├── dashboards/                            # Dashboards saved objects client
 │   │   ├── builder/                               # OpenSearch resource builders
-│   │   │   ├── statefulsets/                      # StatefulSet builders (indexer)
-│   │   │   ├── deployments/                       # Deployment builders (dashboard)
+│   │   │   ├── deployments/                       # Indexer StatefulSet and dashboard Deployment builders
 │   │   │   ├── services/                          # Service builders
 │   │   │   ├── configmaps/                        # ConfigMap builders
 │   │   │   ├── jobs/                              # Init job builders
@@ -125,6 +153,7 @@ wazuh-operator/
 │   │   │   ├── gateway_reconciler.go              # GatewayReconciler (HTTPRoute, TCPRoute, UDPRoute)
 │   │   │   └── ingress_reconciler.go              # IngressReconciler (networkingv1.Ingress)
 │   │   └── builder/                               # Networking resource builders
+│   │       ├── networkpolicies/                   # NetworkPolicy builders
 │   │       ├── routes/                            # Gateway API route builders
 │   │       │   ├── httproute_builder.go           # HTTPRoute builder
 │   │       │   ├── tcproute_builder.go            # TCPRoute builder
@@ -156,8 +185,14 @@ wazuh-operator/
 │   │   ├── wazuh_validation.go                    # Wazuh CRD validation
 │   │   └── password_validation.go                 # Password policy validation
 │   │
-│   ├── adapters/                                  # External system adapters
+│   ├── adapters/                                  # External system adapters (K8s, OpenSearch HTTP, Wazuh API, secrets)
 │   │   └── ...                                    # Adapter implementations
+│   │
+│   ├── wazuh5/                                    # Wazuh 5 (alpha): WazuhClusterV5 and companion kinds
+│   │   ├── manager.go, indexer.go, dashboard.go   # Workload builders
+│   │   ├── certs.go, credentials*.go              # TLS and credential rotation
+│   │   ├── backup.go, migration.go                # Backups and 4.14 to 5.0 migration
+│   │   └── content/                               # Content Manager API client (integrations, decoders, rules, KVDBs)
 │   │
 │   ├── telemetry/                                 # OpenTelemetry Tracing
 │   │   ├── provider.go                            # TracerProvider initialization
@@ -171,8 +206,21 @@ wazuh-operator/
 │       ├── merge.go                               # Deep merge utilities
 │       └── hash.go                                # Hash computation
 │
-├── controllers/                                   # Kubernetes Controllers (23 files)
-│   ├── wazuhcluster_controller.go                 # Main orchestrating controller
+├── controllers/                                   # Kubernetes Controllers (36 *_controller.go files)
+│   ├── wazuhcluster_controller.go                 # Main orchestrating controller (Wazuh 4.x)
+│   ├── wazuhclusterv5_controller.go               # Main orchestrating controller (Wazuh 5)
+│   ├── wazuhenrollmenttoken_controller.go         # Enrollment token controller (Wazuh 5)
+│   ├── wazuhbackupv5_controller.go                # Backup controller (Wazuh 5)
+│   ├── wazuhrestorev5_controller.go               # Restore controller (Wazuh 5)
+│   ├── wazuhcontentv5_controller.go               # Content controllers (Wazuh 5)
+│   ├── wazuhmigration_controller.go               # Migration controller (4.14 to 5.0)
+│   ├── wazuhcdblist_controller.go                 # CDB list controller
+│   ├── wazuhactiveresponse_controller.go          # Active response controller
+│   ├── wazuhintegration_controller.go             # Integration controller
+│   ├── wazuhagentgroup_controller.go              # Agent group controller
+│   ├── wazuhagentgroupassignment_controller.go    # Agent group assignment controller
+│   ├── wazuhrole_controller.go                    # Wazuh API role controller
+│   ├── wazuhuser_controller.go                    # Wazuh API user controller
 │   ├── wazuhrule_controller.go                    # Rule controller
 │   ├── wazuhdecoder_controller.go                 # Decoder controller
 │   ├── wazuhcertificate_controller.go             # Certificate controller
@@ -192,11 +240,14 @@ wazuh-operator/
 │   ├── opensearchsnapshotrepository_controller.go # Snapshot repo controller
 │   ├── opensearchsnapshot_controller.go           # Manual snapshot controller
 │   ├── opensearchrestore_controller.go            # Restore controller
+│   ├── opensearchalerting_controller.go           # Monitor and notification channel controllers
+│   ├── opensearchdashboardobject_controller.go    # Dashboards saved object controller
 │   └── opensearchauthconfig_controller.go         # Auth config controller
 │
 ├── pkg/                                           # Public Packages (stable API, importable externally)
 │   ├── config/                                    # Operator configuration
-│   │   └── config.go                              # Runtime configuration
+│   │   ├── runtime.go                             # Runtime configuration
+│   │   └── gateway.go                             # Gateway API configuration
 │   │
 │   ├── constants/                                 # Constants
 │   │   ├── ports.go                               # Port definitions
@@ -204,41 +255,30 @@ wazuh-operator/
 │   │   └── backup.go                              # Backup constants
 │   │
 │   ├── dns/                                       # DNS utilities
-│   │   └── dns.go                                 # Cluster domain resolution
+│   │   └── domain.go                              # Cluster domain resolution
 │   │
 │   ├── logging/                                   # Logging configuration
-│   │   └── logging.go                             # Structured logging setup
+│   │   └── structured.go                          # Structured logging setup
 │   │
 │   ├── version/                                   # Version Information
 │   │   ├── version.go                             # Operator version
 │   │   └── buildinfo.go                           # Build metadata
 │   │
 │   └── versions/                                  # Wazuh↔OpenSearch Version Mapping
-│       └── versions.go                            # Version mapping, hot reload support detection
+│       ├── versions.go                            # Wazuh 4.x mapping (4.9.0 to 4.14.11), hot reload support detection
+│       └── wazuh5.go                              # Wazuh 5 mapping (5.0.0)
 │
 ├── cmd/                                           # Application Entry Point
 │   └── wazuh-operator/
 │       └── main.go                                # Operator entry point (manager setup, controller registration)
 │
 ├── config/                                        # Kubernetes Manifests
-│   ├── crd/                                       # Generated CRD YAML
-│   │   └── *.yaml                                 # 27 CRD manifests (generated by controller-gen)
+│   ├── crd/bases/                                 # Generated CRD YAML
+│   │   └── *.yaml                                 # 40 CRD manifests (generated by controller-gen)
 │   ├── rbac/                                      # RBAC Configuration
-│   │   ├── role.yaml                              # ClusterRole
-│   │   ├── role_binding.yaml                      # ClusterRoleBinding
-│   │   └── service_account.yaml                   # ServiceAccount
-│   ├── samples/                                   # Example Custom Resources (v1 API)
-│   │   ├── wazuh_v1_wazuhcluster_minimal.yaml
-│   │   ├── wazuh_v1_wazuhcluster_tls.yaml
-│   │   ├── wazuh_v1_wazuhcluster_monitoring.yaml
-│   │   ├── wazuh_v1_rule.yaml
-│   │   ├── wazuh_v1_decoder.yaml
-│   │   ├── opensearch_v1_user.yaml
-│   │   ├── opensearch_v1_role.yaml
-│   │   ├── opensearch_v1_indextemplate.yaml
-│   │   └── ...                                    # 20+ example resources
-│   └── manager/
-│       └── manager.yaml                           # Operator Deployment manifest
+│   │   └── role.yaml                              # ClusterRole (generated)
+│   └── webhook/
+│       └── manifests.yaml                         # Webhook configurations (generated)
 │
 ├── charts/                                        # Helm Charts
 │   ├── wazuh-operator/                            # Operator Helm Chart
@@ -252,25 +292,30 @@ wazuh-operator/
 │
 ├── docs/                                          # Documentation
 │   ├── usage/                                     # User Documentation
-│   │   ├── getting-started/                       # Installation, quick start
+│   │   ├── getting-started/                       # Installation, quick start, Wazuh 5
 │   │   ├── features/                              # Feature guides (TLS, monitoring, backup, etc.)
 │   │   ├── examples/                              # Example configurations
+│   │   ├── operations/                            # Production deployment, upgrades
 │   │   ├── troubleshooting/                       # Common issues, debugging
 │   │   └── CRD-REFERENCE.md                       # Complete API reference
 │   └── dev/                                       # Developer Documentation
 │       ├── architecture/                          # Operator design, reconciliation flow, certificates
 │       ├── testing/                               # Testing guide, certificate scenarios
-│       └── contributing/                          # Contributing guide, code style
+│       ├── contributing/                          # Contributing guide, code style
+│       └── e2e-wazuh5.md                          # Wazuh 5 end-to-end suite
 │
 ├── test/                                          # Tests
 │   ├── e2e/                                       # End-to-End Tests
 │   │   ├── e2e_suite_test.go                      # E2E suite setup (Ginkgo)
-│   │   └── e2e_test.go                            # E2E test cases
+│   │   ├── e2e_test.go                            # E2E test cases (Wazuh 4.x)
+│   │   ├── scripts/                               # Deployment, configuration and scaling scripts
+│   │   └── wazuh5/                                # Wazuh 5 suite (run.sh, cluster/backup/migration scenarios)
 │   └── utils/                                     # Test Utilities
 │       └── utils.go                               # Helper functions
 │
 ├── hack/                                          # Build Scripts
-│   └── boilerplate.go.txt                         # Copyright header template
+│   ├── boilerplate.go.txt                         # Copyright header template
+│   └── version-sync/                              # Version matrix sync tool
 │
 ├── bin/                                           # Compiled Binaries
 │   ├── manager                                    # Operator binary (generated by make build)
@@ -292,10 +337,11 @@ wazuh-operator/
 
 ### Critical Paths
 
-- **`api/v1/`**: CRD type definitions (v1 storage version) - **READ FIRST** to understand data model
-- **`cmd/wazuh-operator/main.go`**: Application entry point - shows operator initialization
-- **`controllers/`**: Kubernetes controllers - main reconciliation logic
-- **`internal/wazuh/`**: Wazuh-specific implementation (reconcilers, config, builders, drain)
+- **`api/v1/`, `api/v1alpha1/`**: CRD type definitions. **Read these first** to understand the data model.
+- **`cmd/wazuh-operator/main.go`**: application entry point, shows operator initialization
+- **`controllers/`**: Kubernetes controllers, main reconciliation logic
+- **`internal/wazuh/`**: Wazuh 4.x implementation (reconcilers, config, builders, drain)
+- **`internal/wazuh5/`**: Wazuh 5 implementation (alpha)
 - **`internal/opensearch/`**: OpenSearch-specific implementation (reconcilers, API clients, config)
 - **`internal/certificates/`**: TLS certificate management (reconciler, generation, SANs)
 - **`internal/networking/`**: Networking reconcilers and builders (Gateway API, Ingress)
@@ -309,7 +355,7 @@ wazuh-operator/
 1. **Operator Startup**: `cmd/wazuh-operator/main.go:main()`
 
    - Initializes controller-runtime manager
-   - Registers all 29 controllers
+   - Registers all 36 controllers
    - Starts metrics server
    - Runs controller loops
 
@@ -317,11 +363,11 @@ wazuh-operator/
 
    - Entry point for WazuhCluster reconciliation
    - Delegates to helper reconcilers
+   - The Wazuh 5 counterpart is `controllers/wazuhclusterv5_controller.go:Reconcile()`
 
-3. **CRD Definitions**: `api/v1/*_types.go` (v1 storage version)
-   - Defines all Custom Resource structures
-   - Kubebuilder validation markers
-   - `api/v1/` still served for backward compatibility
+3. **CRD Definitions**: `api/v1/*_types.go` (v1 storage version) and `api/v1alpha1/*_types.go` (Wazuh 5)
+   - Define all Custom Resource structures
+   - Carry the Kubebuilder validation markers
 
 ### Integration Points
 
@@ -340,9 +386,13 @@ wazuh-operator/
 
 **Wazuh API**:
 
-- REST calls to Wazuh Manager API (via internal adapters)
+- REST calls to the Wazuh Manager API (through `internal/adapters/`)
 - Rule/decoder reload commands
 - Agent management
+
+**Wazuh 5 Content Manager**:
+
+- `internal/wazuh5/content/`: integrations, decoders, rules and KVDBs stored in the indexer
 
 **S3/MinIO**:
 
@@ -360,7 +410,8 @@ wazuh-operator/
 
 ### Version Mapping (`pkg/versions/`)
 
-- `versions.go`: Wazuh↔OpenSearch version mapping, hot reload support detection, Prometheus exporter version mapping
+- `versions.go`: Wazuh 4.x ↔ OpenSearch version mapping, hot reload support detection, Prometheus exporter version mapping
+- `wazuh5.go`: Wazuh 5 releases a `WazuhClusterV5` can deploy (no fallback to a neighboring release)
 
 ### Configuration Builders
 
@@ -369,12 +420,13 @@ wazuh-operator/
 
 ### Resource Builders
 
-- `internal/wazuh/builder/`: StatefulSets, Services, ConfigMaps for Wazuh
+- `internal/wazuh/builder/`: StatefulSets, Services, ConfigMaps, CronJobs for Wazuh 4.x
 - `internal/opensearch/builder/`: StatefulSets, Deployments, Services for OpenSearch
+- `internal/wazuh5/`: workloads of a `WazuhClusterV5`
 
 ## Asset Locations
 
-- **Container Images**: Built from `build/operator/Dockerfile` and `build/backup-tools/Dockerfile`, pushed to registry
+- **Container Images**: built from `build/operator/Dockerfile` and `build/backup-tools/Dockerfile`, pushed to the registry
 - **Helm Charts**: Published to GHCR (`ghcr.io/maximewewer/charts/`)
-- **CRD Manifests**: `config/crd/` (generated, applied to cluster)
-- **RBAC Manifests**: `config/rbac/` (ClusterRole, ClusterRoleBinding, ServiceAccount)
+- **CRD Manifests**: `config/crd/bases/` (generated; `make manifests` also wraps them into the operator chart)
+- **RBAC Manifests**: `config/rbac/role.yaml` (generated ClusterRole; the chart holds the bindings and ServiceAccount)
