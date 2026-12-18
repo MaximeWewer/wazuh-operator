@@ -1,6 +1,6 @@
 # Wazuh Operator CRD Reference
 
-This document provides a complete reference for all Custom Resource Definitions (CRDs) supported by the Wazuh Operator.
+Every custom resource the operator manages, with its fields and defaults. For a guided tour, start with the [Quick Start](getting-started/quick-start.md) (Wazuh 4) or [Getting started with Wazuh 5](getting-started/wazuh5.md).
 
 ## Wazuh versions
 
@@ -57,6 +57,8 @@ additional cluster when targeting more than one.
 - [WazuhClusterV5](#wazuhclusterv5)
 - [WazuhEnrollmentToken](#wazuhenrollmenttoken)
 - [WazuhBackupV5 and WazuhRestoreV5](#wazuhbackupv5-and-wazuhrestorev5)
+- [Wazuh 5 detection content](#wazuh-5-detection-content)
+- [WazuhMigration](#wazuhmigration)
 - [OpenSearch Security CRDs](#opensearch-security-crds)
   - [OpenSearchUser](#opensearchuser)
   - [OpenSearchRole](#opensearchrole)
@@ -134,16 +136,17 @@ The main CRD for deploying a complete Wazuh stack (Manager, Indexer, Dashboard).
 
 | Field                | Type   | Required | Default      | Description                                             |
 | -------------------- | ------ | -------- | ------------ | ------------------------------------------------------- |
-| `country`            | string | No       | `FR`         | X.509 Country                                           |
-| `state`              | string | No       | `Alsace`     | X.509 State                                             |
-| `locality`           | string | No       | `Strasbourg` | X.509 Locality                                          |
-| `organization`       | string | No       | `Wazuh`      | X.509 Organization                                      |
-| `organizationalUnit` | string | No       | `Wazuh`      | X.509 OU                                                |
-| `commonName`         | string | No       | `admin`      | X.509 CN                                                |
-| `validity`           | string | No       | `365d`       | Node cert validity (e.g., "365d", "24h", "30m")         |
-| `renewalThreshold`   | string | No       | `30d`        | Node cert renewal threshold (e.g., "30d", "12h", "30m") |
-| `caValidity`         | string | No       | `3650d`      | CA validity (e.g., "3650d" = 10 years)                  |
-| `caRenewalThreshold` | string | No       | `60d`        | CA renewal threshold (e.g., "60d", "24h")               |
+| `country` | string | No | `US` | X.509 Country |
+| `state` | string | No | `California` | X.509 State |
+| `locality` | string | No | `San Francisco` | X.509 Locality |
+| `organization` | string | No | `Wazuh` | X.509 Organization |
+| `organizationalUnit` | string | No | `Security` | X.509 OU |
+| `caValidity` | string | No | `3650d` | CA validity (`3650d` is 10 years) |
+| `caRenewalThreshold` | string | No | `60d` | Renew the CA when less than this is left |
+| `indexerValidity`, `adminValidity`, `dashboardValidity`, `filebeatValidity` | string | No | `365d` | Validity of each certificate (`365d`, `24h`, `30m`) |
+| `indexerRenewalThreshold`, `adminRenewalThreshold`, `dashboardRenewalThreshold`, `filebeatRenewalThreshold` | string | No | `30d` | Renew each certificate when less than this is left |
+| `keyAlgorithm` | string | No | `RSA` | `RSA` or `ECDSA` |
+| `ecdsaCurve` | string | No | `P256` | Curve when `keyAlgorithm` is `ECDSA` |
 
 ### HotReloadConfig
 
@@ -985,12 +988,13 @@ Secrets: these kinds cover the manager state only.
 | `retention.maxAge` | string | | Older archives are deleted (`30d`) |
 | `storage` | object | required | Same as `WazuhBackup.spec.storage` (S3, GCS, Azure); `prefix` may use `{{ .ClusterName }}` and `{{ .Namespace }}`, default `<cluster>/<namespace>` |
 | `timeout` | duration | `30m` | Longest run |
-| `image` | object | `backup-tools` | Image with `rclone`, `tar` and `sqlite3` |
+| `image` | object | `backup-tools` | Image with `rclone`, `tar`, `socat` and `sqlite3` |
 
 A backup Job mounts the master volume read-only on the node of the master (no `exec` into the
-manager, which has no `tar`) and runs as the `wazuh-manager` user. It copies `global.db` online
-with `sqlite3 .backup`; with an image without `sqlite3`, it takes the newest snapshot wazuh-db
-writes under `backup/db` (once a day by default). Archives are named
+manager, which has no `tar`) and runs as the `wazuh-manager` user. It asks wazuh-db for a fresh
+snapshot of `global.db` through its socket (`socat`). If that fails, it copies the file online
+with `sqlite3 .backup`. As a last resort, it takes the newest periodic snapshot under `backup/db`
+(once a day by default) and logs a warning: agents enrolled since then are not in the archive. Archives are named
 `<backup>-<YYYYMMDD-HHMMSS>.tar.gz`; `status.lastBackup` names the last one.
 
 ### WazuhRestoreV5
