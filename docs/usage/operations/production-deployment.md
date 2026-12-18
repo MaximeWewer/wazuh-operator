@@ -119,7 +119,7 @@ spec:
 
 ### OpenTelemetry Tracing
 
-Configure tracing with environment variables:
+Tracing turns on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; the operator always exports with OTLP.
 
 ```yaml
 env:
@@ -127,9 +127,9 @@ env:
   value: "http://jaeger-collector:4317"
 - name: OTEL_SERVICE_NAME
   value: "wazuh-operator"
-- name: OTEL_TRACES_EXPORTER
-  value: "otlp"
 ```
+
+[OpenTelemetry](../features/opentelemetry.md) lists every variable the operator reads.
 
 ### Structured Logging
 
