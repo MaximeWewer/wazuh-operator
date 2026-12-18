@@ -35,14 +35,19 @@ import (
 	"github.com/MaximeWewer/wazuh-operator/internal/wazuh5"
 )
 
-const clusterV5 = `
+// clusterV5 returns a WazuhClusterV5 with this many indexers.
+func clusterV5(ns string, indexers int, dashboard bool) string {
+	return fmt.Sprintf(clusterV5Manifest, ns, indexers, dashboard)
+}
+
+const clusterV5Manifest = `
 apiVersion: resources.wazuh.com/v1alpha1
 kind: WazuhClusterV5
 metadata: {name: lab, namespace: %s}
 spec:
   version: 5.0.0
   indexer:
-    replicas: 1
+    replicas: %d
     storageSize: 3Gi
     javaOpts: "-Xms1g -Xmx1g"
     resources:
@@ -141,8 +146,8 @@ var _ = Describe("Wazuh 5 cluster", Ordered, Label("cluster"), func() {
 	}
 
 	It("installs", func() {
-		apply(fmt.Sprintf(clusterV5, ns, true))
-		waitClusterV5Ready(ns, "lab", 1, 0)
+		apply(clusterV5(ns, indexers, true))
+		waitClusterV5Ready(ns, "lab", indexers, 0)
 		pw := secret(ns, "lab-credentials")
 		Expect(secret(ns, "lab-credentials-applied")).To(Equal(pw))
 		Expect(indexerCode("admin", pw[wazuh5.KeyIndexerAdmin])).To(Equal("200"))
@@ -160,7 +165,7 @@ var _ = Describe("Wazuh 5 cluster", Ordered, Label("cluster"), func() {
 
 	It("adds a worker", func() {
 		must("", "-n", ns, "scale", "wazuhclusterv5/lab", "--replicas=1")
-		waitClusterV5Ready(ns, "lab", 1, 1)
+		waitClusterV5Ready(ns, "lab", indexers, 1)
 		Eventually(func() (string, error) {
 			return apiGet(ns, "lab", "wazuh", secret(ns, "lab-credentials-applied")[wazuh5.KeyManagerAPI], "/cluster/nodes?select=name,type")
 		}, 3*time.Minute).Should(ContainSubstring(`"worker"`))
@@ -183,7 +188,7 @@ var _ = Describe("Wazuh 5 cluster", Ordered, Label("cluster"), func() {
 			g.Expect(podIdentity(ns, "lab-manager-master-0")).NotTo(Equal(master))
 			g.Expect(podIdentity(ns, "lab-manager-worker-0")).NotTo(Equal(worker))
 		}).Should(Succeed())
-		waitClusterV5Ready(ns, "lab", 1, 1)
+		waitClusterV5Ready(ns, "lab", indexers, 1)
 		Expect(podIdentity(ns, "lab-indexer-0")).To(Equal(indexer), "the indexer keeps running")
 		Eventually(func(g Gomega) {
 			now, err := podIdentities(ns, "app.kubernetes.io/name=wazuh5-dashboard")
@@ -244,7 +249,7 @@ var _ = Describe("Wazuh 5 cluster", Ordered, Label("cluster"), func() {
 			}, 2*time.Minute).Should(Succeed())
 			Eventually(func() string { return field(ns, "pod/"+tc.pod, ".metadata.uid") }).ShouldNot(
 				Or(BeEmpty(), Equal(strings.Split(before, "/")[0])), "%s restarts", tc.pod)
-			waitClusterV5Ready(ns, "lab", 1, 1)
+			waitClusterV5Ready(ns, "lab", indexers, 1)
 			Eventually(func(g Gomega) {
 				served, err := servedCert(ns, "lab", tc.host, tc.port)
 				g.Expect(err).NotTo(HaveOccurred())
@@ -254,9 +259,31 @@ var _ = Describe("Wazuh 5 cluster", Ordered, Label("cluster"), func() {
 		waitAgentActive(ns, "lab", "agent-a")
 	})
 
+	It("recovers from the loss of the master and of an indexer", func() {
+		last := fmt.Sprintf("lab-indexer-%d", indexers-1)
+		master, indexer := podIdentity(ns, "lab-manager-master-0"), podIdentity(ns, last)
+		must("", "-n", ns, "delete", "pod", "lab-manager-master-0", last, "--wait=false")
+		Eventually(func(g Gomega) {
+			g.Expect(podIdentity(ns, "lab-manager-master-0")).NotTo(Equal(master))
+			g.Expect(podIdentity(ns, last)).NotTo(Equal(indexer))
+		}).Should(Succeed())
+		waitClusterV5Ready(ns, "lab", indexers, 1)
+		Eventually(func() (string, error) {
+			pw := secret(ns, "lab-credentials-applied")[wazuh5.KeyIndexerAdmin]
+			return script(ns, "lab-indexer-0", "wazuh-indexer", fmt.Sprintf(
+				`curl -sSfk -u 'admin:%s' 'https://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=50s' | grep -o '"status":"[a-z]*"'`, pw))
+		}, 5*time.Minute).Should(Or(Equal(`"status":"green"`), Equal(`"status":"yellow"`)))
+		Eventually(func() (string, error) {
+			return apiGet(ns, "lab", "wazuh", secret(ns, "lab-credentials-applied")[wazuh5.KeyManagerAPI], "/cluster/nodes?select=name,type")
+		}, 3*time.Minute).Should(ContainSubstring(`"worker"`), "the worker joins the new master")
+		waitAgentActive(ns, "lab", "agent-a")
+		waitAgentActive(ns, "lab", "agent-b")
+		Eventually(func() (int, error) { return inventoryDocs("agent-a") }, 3*time.Minute).Should(BeNumerically(">", 0))
+	})
+
 	It("drains and removes the worker", func() {
 		must("", "-n", ns, "scale", "wazuhclusterv5/lab", "--replicas=0")
-		waitClusterV5Ready(ns, "lab", 1, 0)
+		waitClusterV5Ready(ns, "lab", indexers, 0)
 		events := must("", "-n", ns, "get", "events", "--field-selector", "involvedObject.name=lab", "-o", "jsonpath={.items[*].reason}")
 		Expect(events).To(ContainSubstring("WorkerRemoved"))
 		Expect(events).NotTo(ContainSubstring("WorkerDrainTimeout"), "the worker is removed because it is drained, not after the timeout")
@@ -275,10 +302,17 @@ var _ = Describe("Wazuh 5 cluster", Ordered, Label("cluster"), func() {
 			out, _ := script(ns, "lab-indexer-0", "wazuh-indexer", fmt.Sprintf(`curl -sk -u 'admin:%s' 'https://localhost:9200/_cat/nodes?h=name' | sort | tr '\n' ' '`, pw))
 			return out
 		}
-		scale(2)
-		Expect(nodes()).To(Equal("lab-indexer-0 lab-indexer-1"))
-		scale(1)
-		Eventually(nodes, 2*time.Minute).Should(Equal("lab-indexer-0"))
+		names := func(n int) string {
+			list := make([]string, n)
+			for i := range n {
+				list[i] = fmt.Sprintf("lab-indexer-%d", i)
+			}
+			return strings.Join(list, " ")
+		}
+		scale(indexers + 1)
+		Expect(nodes()).To(Equal(names(indexers + 1)))
+		scale(indexers)
+		Eventually(nodes, 2*time.Minute).Should(Equal(names(indexers)))
 		Eventually(func() (int, error) { return inventoryDocs("agent-a") }, 2*time.Minute).Should(BeNumerically(">", 0))
 		Expect(apiCode("wazuh", secret(ns, "lab-credentials-applied")[wazuh5.KeyManagerAPI])).To(Equal("200"))
 	})
@@ -292,8 +326,8 @@ var _ = Describe("Wazuh 5 cluster", Ordered, Label("cluster"), func() {
 		Expect(must("", "-n", ns, "get", "pvc", "-o", "name")).To(ContainSubstring("lab-indexer-0"))
 
 		By("creating it again on its volumes")
-		apply(fmt.Sprintf(clusterV5, ns, false))
-		waitClusterV5Ready(ns, "lab", 1, 0)
+		apply(clusterV5(ns, indexers, false))
+		waitClusterV5Ready(ns, "lab", indexers, 0)
 		Eventually(func() (int, error) { return inventoryDocs("agent-a") }, 3*time.Minute).Should(BeNumerically(">", 0), "the documents are still there")
 		all, err := agents(ns, "lab")
 		Expect(err).NotTo(HaveOccurred())

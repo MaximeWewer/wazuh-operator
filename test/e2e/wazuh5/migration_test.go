@@ -175,7 +175,7 @@ var _ = Describe("4.14 to 5.0", Ordered, Label("migration"), func() {
 	})
 
 	It("runs 5.0 next to 4.14", func() {
-		apply(fmt.Sprintf(clusterV5, ns5, false))
+		apply(clusterV5(ns5, 1, false))
 		waitClusterV5Ready(ns5, "lab", 1, 0)
 		Expect(podIdentities(ns4, selectorV4)).To(Equal(podsV4), "4.14 is untouched")
 		Expect(field(ns4, "wazuhcluster/old", ".status.phase")).To(Equal("Running"))

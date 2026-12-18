@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +48,20 @@ var (
 	// operator under test and of the release it upgrades from.
 	currentManifest  = os.Getenv("E2E_MANIFEST")
 	baselineManifest = os.Getenv("E2E_BASELINE_MANIFEST")
+	// indexers is the size of the Wazuh 5 indexer in the cluster scenario.
+	indexers = envInt("E2E_INDEXERS", 1)
 )
+
+func envInt(name string, def int) int {
+	if v := os.Getenv(name); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			panic(name + " is not a positive number: " + v)
+		}
+		return n
+	}
+	return def
+}
 
 func TestWazuh5(t *testing.T) {
 	RegisterFailHandler(Fail)
@@ -189,6 +203,20 @@ func dumpOnFailure(namespaces ...string) {
 		show("-n", ns, "get", "events", "--sort-by=.lastTimestamp")
 	}
 	show("-n", operatorNamespace, "logs", "deploy/wazuh-operator-controller-manager", "--tail=60")
+}
+
+// apiCall sends a request to the Server API of the master and returns the body.
+func apiCall(ns, cluster, method, path, body string) (string, error) {
+	pw := secret(ns, cluster+"-credentials-applied")["WAZUH_MANAGER_API_PASSWORD"]
+	return script(ns, cluster+"-manager-master-0", "wazuh-manager", fmt.Sprintf(`
+set -e
+BODY=$(cat <<'E2E_BODY'
+%s
+E2E_BODY
+)
+T=$(curl -sSf -k -u 'wazuh:%s' -X POST 'https://localhost:55000/security/user/authenticate?raw=true')
+curl -sSf -k -X %s -H "Authorization: Bearer $T" -H 'Content-Type: application/json' ${BODY:+-d "$BODY"} 'https://localhost:55000%s'`,
+		body, pw, method, path))
 }
 
 // apiGet reads the Server API of a Wazuh 5 cluster, from its master.
