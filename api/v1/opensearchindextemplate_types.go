@@ -146,11 +146,12 @@ type OpenSearchIndexTemplateStatus struct {
 	// +optional
 	LastAppliedHash string `json:"lastAppliedHash,omitempty"`
 
-	// DriftDetected indicates if manual modification was detected
+	// DriftDetected is true when the last reconcile applied a spec that differs from the previous one.
+	// It does not compare with the object stored in OpenSearch.
 	// +optional
 	DriftDetected bool `json:"driftDetected,omitempty"`
 
-	// LastDriftTime is when drift was last detected
+	// LastDriftTime is when the last such spec change was applied
 	// +optional
 	LastDriftTime *metav1.Time `json:"lastDriftTime,omitempty"`
 

@@ -313,14 +313,16 @@ spec:
                   CRD
                 type: string
               driftDetected:
-                description: DriftDetected indicates if manual modification was detected
+                description: |-
+                  DriftDetected is true when the last reconcile applied a spec that differs from the previous one.
+                  It does not compare with the object stored in OpenSearch.
                 type: boolean
               lastAppliedHash:
                 description: LastAppliedHash is the hash of the last applied spec
                   for drift detection
                 type: string
               lastDriftTime:
-                description: LastDriftTime is when drift was last detected
+                description: LastDriftTime is when the last such spec change was applied
                 format: date-time
                 type: string
               lastSyncTime:

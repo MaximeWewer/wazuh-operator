@@ -2966,8 +2966,8 @@ All CRDs include these status fields:
 | `lastSyncTime`       | Time        | Last sync timestamp                  |
 | `observedGeneration` | int64       | Last observed generation             |
 | `lastAppliedHash`    | string      | Spec hash for drift detection        |
-| `driftDetected`      | bool        | Manual modification detected         |
-| `lastDriftTime`      | Time        | When drift was detected              |
+| `driftDetected`      | bool        | The last reconcile applied a changed spec (not a check of OpenSearch) |
+| `lastDriftTime`      | Time        | When that changed spec was applied   |
 | `conflictsWith`      | string      | Conflicting CRD name                 |
 | `ownershipClaimed`   | bool        | CRD owns the resource                |
 

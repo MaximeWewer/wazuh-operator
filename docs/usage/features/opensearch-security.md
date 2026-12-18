@@ -553,32 +553,26 @@ spec:
   description: "Full CRUD for Wazuh indices"
 ```
 
-## Status and Drift Detection
+## Status
 
 Every OpenSearch security CR reports:
 
 - **Phase**: `Pending`, `Ready` or `Failed`. With several `clusterRefs`, `status.clusterStatuses[]` holds the phase per cluster.
-- **Drift**: `status.driftDetected` and `status.lastDriftTime`.
-
-### Check Status
+- **Spec changes**: `status.driftDetected` is `true` when the last reconcile applied a spec that differs from the one applied before, and `status.lastDriftTime` records when. Despite its name, this field does not compare the CR with what OpenSearch stores.
 
 ```bash
-# List all users
 kubectl get osuser -n wazuh
 
-# Example output:
-NAME            PHASE   DRIFT   AGE
-admin           Ready   false   2d
-readonly-user   Ready   false   1d
-analyst         Ready   true    5h  # Drift detected!
+# NAME            PHASE   DRIFT   AGE
+# admin           Ready   false   2d
+# analyst         Ready   true    5h    # spec changed at the last reconcile
 
-# Get details
 kubectl describe osuser analyst -n wazuh
 ```
 
-### Handle Drift
+### Changes made directly in OpenSearch
 
-When `driftDetected` is `true`, the operator reconciles OpenSearch back to the CR spec. To keep a manual change made in OpenSearch, copy it into the CR.
+The operator writes the CR to OpenSearch at each reconcile, but it does not watch OpenSearch. A change made in the security plugin or the dashboard stays until the next reconcile of the CR: a change of the CR, a restart of the operator, or the periodic resync of controller-runtime (about every 10 hours). Make changes in the CR, not in OpenSearch.
 
 ## Events
 
