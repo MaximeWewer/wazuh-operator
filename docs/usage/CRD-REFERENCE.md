@@ -1157,7 +1157,8 @@ spec:
 
 Wazuh 4 custom integrations (Slack, PagerDuty, scripts) and active responses are gone from the
 manager. Wazuh 5 replaces them with indexer Notifications channels and Alerting monitors on the
-`wazuh-findings-v5-*` indices; the operator does not manage them yet.
+`wazuh-findings-v5-*` indices: see [OpenSearchNotificationChannel](#opensearchnotificationchannel)
+and [OpenSearchMonitor](#opensearchmonitor).
 
 ---
 
