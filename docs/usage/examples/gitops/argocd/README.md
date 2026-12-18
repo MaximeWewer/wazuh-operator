@@ -46,15 +46,32 @@ spec:
 
 ### Using Kustomize
 
-For a Kustomize-based deployment, point `path` at an overlay. This repository ships no overlay, so use one from your own repository:
+To keep your cluster manifests in Kustomize instead of Helm values, install the operator with
+`operator-application.yaml`, then point a second Application at a directory of your own GitOps
+repository. This repository does not ship that directory: it holds your `WazuhCluster` (or
+`WazuhClusterV5`) and your content resources.
 
 ```yaml
+# wazuh/production/kustomization.yaml, in your repository
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wazuh
+resources:
+  - ../base               # WazuhCluster, WazuhRule, OpenSearchUser...
+patches:
+  - path: cluster-size.yaml
+```
+
+```yaml
+# The Application that syncs it
 spec:
   source:
-    repoURL: https://github.com/MaximeWewer/wazuh-operator.git
-    path: config/overlays/production
+    repoURL: https://github.com/<your-org>/<your-gitops-repo>.git
+    path: wazuh/production
     targetRevision: main
 ```
+
+The manifests in [`docs/usage/examples/`](../../) are a good starting point for `../base`.
 
 ## Multi-Environment Setup
 
