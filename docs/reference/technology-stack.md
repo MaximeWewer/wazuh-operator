@@ -2,31 +2,31 @@
 
 ## Overview
 
-The Wazuh Operator is a Kubernetes operator built with Go and Kubebuilder, following the operator pattern for managing Wazuh security platform deployments on Kubernetes.
+The Wazuh Operator is a Kubernetes operator written in Go with Kubebuilder. It follows the operator pattern to manage Wazuh deployments on Kubernetes. Versions below come from `go.mod`, `Makefile` and `build/operator/Dockerfile`.
 
 ## Technology Decision Table
 
-| Category                     | Technology                       | Version                  | Justification                                                                                               |
-| ---------------------------- | -------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| **Core Language**            | Go                               | 1.27                   | Primary language for Kubernetes operators, native support for concurrency and efficient resource management |
-| **Operator Framework**       | Kubebuilder                      | controller-tools v0.20.0 | Industry-standard framework for building Kubernetes operators with code generation and scaffolding          |
-| **Controller Runtime**       | controller-runtime               | v0.23.1                  | Core library for building Kubernetes controllers with reconciliation loops and caching                      |
-| **Kubernetes Client**        | client-go                        | v0.35.1                  | Official Kubernetes Go client for API interactions                                                          |
-| **Kubernetes API**           | k8s.io/api                       | v0.35.1                  | Kubernetes API types and definitions                                                                        |
-| **Kubernetes Machinery**     | k8s.io/apimachinery              | v0.35.1                  | Generic building blocks for Kubernetes APIs (schema, runtime, etc.)                                         |
-| **gRPC**                     | google.golang.org/grpc           | v1.79.1                  | High-performance RPC framework for OpenTelemetry trace export                                               |
-| **Gateway API**              | sigs.k8s.io/gateway-api          | v1.4.1                   | Kubernetes Gateway API for advanced traffic routing (HTTPRoute, TCPRoute, UDPRoute)                         |
-| **Testing Framework**        | Ginkgo                           | v2.28.1                  | BDD-style testing framework for Go                                                                          |
-| **Testing Assertions**       | Gomega                           | v1.39.1                  | Matcher library for expressive test assertions                                                              |
-| **Monitoring Integration**   | Prometheus Operator APIs         | v0.89.0                  | Integration with Prometheus for ServiceMonitor/PodMonitor CRDs                                              |
-| **Metrics Client**           | prometheus/client_golang         | v1.23.2                  | Prometheus metrics collection and exposition                                                                |
-| **Cryptography**             | golang.org/x/crypto              | v0.47.0                  | TLS certificate generation and cryptographic operations                                                     |
-| **Logging**                  | zap (via controller-runtime)     | v1.27.1                  | High-performance structured logging                                                                         |
-| **Tracing**                  | OpenTelemetry                    | v1.40.0                  | Distributed tracing with OTLP gRPC exporter                                                                 |
-| **HTTP Instrumentation**     | otelhttp                         | v0.65.0                  | Automatic HTTP client tracing                                                                               |
-| **Build Tool**               | Make                             | N/A                      | Build automation and developer workflow orchestration                                                       |
-| **Container Base (Builder)** | golang:1.27-alpine               | Latest                   | Lightweight Alpine Linux with Go for building                                                               |
-| **Container Base (Runtime)** | gcr.io/distroless/static:nonroot | Latest                   | Minimal, secure container image with no shell or package manager                                            |
+| Category                     | Technology                       | Version                  | Justification                                                       |
+| ---------------------------- | -------------------------------- | ------------------------ | ------------------------------------------------------------------- |
+| **Core Language**            | Go                               | 1.27                     | Main language of Kubernetes operators, with native concurrency      |
+| **Operator Framework**       | Kubebuilder                      | controller-tools v0.23.0 | Standard operator framework, with code generation and scaffolding   |
+| **Controller Runtime**       | controller-runtime               | v0.25.3                  | Controllers, reconciliation loops and caching                       |
+| **Kubernetes Client**        | client-go                        | v0.37.4                  | Official Kubernetes Go client                                       |
+| **Kubernetes API**           | k8s.io/api                       | v0.37.4                  | Kubernetes API types                                                |
+| **Kubernetes Machinery**     | k8s.io/apimachinery              | v0.37.4                  | Generic building blocks for Kubernetes APIs (schema, runtime, etc.) |
+| **gRPC**                     | google.golang.org/grpc           | v1.86.0                  | Transport of the OpenTelemetry OTLP gRPC exporter                   |
+| **Gateway API**              | sigs.k8s.io/gateway-api          | v1.7.0                   | HTTPRoute, TCPRoute and UDPRoute types                              |
+| **Testing Framework**        | Ginkgo                           | v2.37.0                  | BDD-style testing framework for Go                                  |
+| **Testing Assertions**       | Gomega                           | v1.45.0                  | Matcher library for test assertions                                 |
+| **Monitoring Integration**   | Prometheus Operator APIs         | v0.95.2                  | ServiceMonitor and PodMonitor types                                 |
+| **Metrics Client**           | prometheus/client_golang         | v1.25.0                  | Prometheus metrics collection and exposition                        |
+| **Cryptography**             | golang.org/x/crypto              | v0.61.0                  | TLS certificate generation and cryptographic operations             |
+| **Logging**                  | zap (via controller-runtime)     | v1.28.0                  | Structured logging                                                  |
+| **Tracing**                  | OpenTelemetry                    | v1.48.0                  | Distributed tracing with OTLP gRPC or HTTP exporters                |
+| **HTTP Instrumentation**     | otelhttp                         | v0.73.0                  | Automatic HTTP client tracing                                       |
+| **Build Tool**               | Make                             | N/A                      | Build automation and developer workflow                             |
+| **Container Base (Builder)** | golang:1.27.5-alpine             | 1.27.5                   | Alpine Linux with Go, for the build stage                           |
+| **Container Base (Runtime)** | gcr.io/distroless/static:nonroot | Latest                   | Minimal image with no shell or package manager                      |
 
 ## Architecture Pattern
 
@@ -34,18 +34,21 @@ The Wazuh Operator is a Kubernetes operator built with Go and Kubebuilder, follo
 
 The operator follows the standard Kubernetes operator pattern with:
 
-- **Custom Resource Definitions (CRDs)**: 27 CRDs for declarative resource management
+- **Custom Resource Definitions (CRDs)**: 40 CRDs for declarative resource management
 
   - Wazuh Core: WazuhCluster
-  - Wazuh Config: WazuhRule, WazuhDecoder, WazuhCDBList, WazuhActiveResponse, WazuhIntegration, WazuhCertificate, WazuhFilebeat, WazuhAgentGroup
+  - Wazuh Config: WazuhRule, WazuhDecoder, WazuhCDBList, WazuhActiveResponse, WazuhIntegration, WazuhCertificate, WazuhFilebeat, WazuhAgentGroup, WazuhAgentGroupAssignment
+  - Wazuh API RBAC: WazuhRole, WazuhUser
   - Wazuh Backup: WazuhBackup, WazuhRestore
   - OpenSearch Security: OpenSearchUser, OpenSearchRole, OpenSearchRoleMapping, OpenSearchActionGroup, OpenSearchTenant, OpenSearchAuthConfig
-  - OpenSearch Index: OpenSearchIndex, OpenSearchIndexTemplate, OpenSearchComponentTemplate, OpenSearchPolicy, OpenSearchSnapshotPolicy
-  - OpenSearch Backup: OpenSearchSnapshotRepository, OpenSearchSnapshot, OpenSearchRestore
+  - OpenSearch Index: OpenSearchIndex, OpenSearchIndexTemplate, OpenSearchComponentTemplate, OpenSearchISMPolicy
+  - OpenSearch Backup: OpenSearchSnapshotRepository, OpenSearchSnapshot, OpenSearchSnapshotPolicy, OpenSearchRestore
+  - OpenSearch Alerting and Dashboards: OpenSearchMonitor, OpenSearchNotificationChannel, OpenSearchDashboardObject
+  - Wazuh 5 (`v1alpha1`, alpha): WazuhClusterV5, WazuhEnrollmentToken, WazuhBackupV5, WazuhRestoreV5, WazuhIntegrationV5, WazuhDecoderV5, WazuhRuleV5, WazuhKVDB, WazuhMigration
 
-- **Controllers**: Reconciliation controllers that watch CRDs and manage Kubernetes resources
+- **Controllers**: 36 reconciliation controllers watch the CRDs and manage Kubernetes resources
 
-  - Main reconciler: WazuhCluster controller orchestrates all components
+  - Main reconcilers: the WazuhCluster controller (Wazuh 4.x) and the WazuhClusterV5 controller (Wazuh 5) orchestrate the components
   - Specialized controllers for each CRD type
   - Certificate controller for TLS management
   - OpenSearch security config synchronization
@@ -57,9 +60,9 @@ The operator follows the standard Kubernetes operator pattern with:
   - Take actions to converge to desired state
   - Requeue for continuous reconciliation
 
-- **Resource Builders**: Generate Kubernetes resources (StatefulSets, Services, ConfigMaps, Secrets, etc.)
+- **Resource Builders**: generate Kubernetes resources (StatefulSets, Services, ConfigMaps, Secrets, etc.)
 
-- **Status Reporting**: Rich status conditions on CRs for observability
+- **Status Reporting**: detailed status conditions on CRs
 
 ## Key Dependencies
 
@@ -77,7 +80,7 @@ The operator follows the standard Kubernetes operator pattern with:
 - `prometheus/client_golang`: Prometheus metrics exposition
 - `go.uber.org/zap`: Structured logging
 - `go.opentelemetry.io/otel`: OpenTelemetry SDK for distributed tracing
-- `go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc`: OTLP gRPC exporter
+- `go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc`, `.../otlptracehttp`: OTLP gRPC and HTTP exporters
 - `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp`: HTTP transport instrumentation
 
 ### Security & Crypto
@@ -87,8 +90,9 @@ The operator follows the standard Kubernetes operator pattern with:
 
 ### Testing
 
-- `github.com/onsi/ginkgo/v2`: BDD testing framework
-- `github.com/onsi/gomega`: Assertion matchers
+- `github.com/onsi/ginkgo/v2`: BDD testing framework (controllers and E2E)
+- `github.com/onsi/gomega`: assertion matchers
+- Go `testing`: unit tests in `internal/` and `pkg/`
 - Kubernetes envtest for integration testing
 
 ## Build & Deployment
@@ -105,21 +109,22 @@ make test       # Run unit tests
 ### Container Build
 
 - **Multi-stage Docker build**:
-  - Stage 1: golang:1.27-alpine for building (with go mod caching)
-  - Stage 2: distroless/static:nonroot for runtime (minimal attack surface)
+  - Stage 1: golang:1.27.5-alpine builds the binary (with go mod caching)
+  - Stage 2: distroless/static:nonroot runs it, which keeps the attack surface small
 - **Binary optimizations**: CGO disabled, stripped symbols (-ldflags="-s -w"), trimmed paths
+- **Dockerfiles**: `build/operator/Dockerfile` (operator) and `build/backup-tools/Dockerfile` (backup jobs)
 
 ### Deployment
 
 - **kubectl**: Direct manifest deployment
 - **Helm**: Operator chart + Cluster chart
-  - Operator chart: Deploys the operator itself
-  - Cluster chart: Deploys WazuhCluster CRs
+  - Operator chart: deploys the operator and, by default, the CRDs
+  - Cluster chart: deploys WazuhCluster CRs
 - **OCI Registry**: Charts published to ghcr.io
 
 ## Development Tools
 
-- **controller-gen**: Code and manifest generation (v0.20.0)
+- **controller-gen**: code and manifest generation (v0.23.0)
 - **golangci-lint**: Linting and static analysis (.golangci.yml)
 - **Make**: Build automation with targets for development, testing, deployment
 - **Docker**: Container image building and local testing
@@ -127,8 +132,8 @@ make test       # Run unit tests
 ## API Group
 
 - **Group**: `resources.wazuh.com`
-- **Version**: `v1` (storage version)
-- **Short Names**: Defined for all CRDs (e.g., `wc`, `wmgr`, `osuser`, `osrole`)
+- **Versions**: `v1` (storage version, Wazuh 4.x and shared kinds) and `v1alpha1` (Wazuh 5 kinds, alpha)
+- **Short Names**: defined for all CRDs (e.g., `wc`, `wc5`, `osuser`, `osrole`)
 
 ## Target Environment
 
@@ -141,11 +146,13 @@ make test       # Run unit tests
 
 **Layered Kubernetes Operator Architecture**:
 
-1. **API Layer** (`api/v1/`): CRD type definitions (v1 storage version)
-2. **Controller Layer** (`controllers/`): Reconciliation logic (27 controllers)
+1. **API Layer** (`api/v1/`, `api/v1alpha1/`): CRD type definitions
+2. **Controller Layer** (`controllers/`): reconciliation logic (36 controllers)
 3. **Business Logic Layer** (`internal/`):
-   - `wazuh/`: Wazuh reconcilers, config, builders, drain (NO cross-domain imports)
-   - `opensearch/`: OpenSearch reconcilers, API clients, config, builders (NO cross-domain imports)
+   - `wazuh/`: Wazuh 4.x reconcilers, config, builders, drain (no import from `opensearch/`, except `wazuh/drain` → `opensearch/topology`)
+   - `opensearch/`: OpenSearch reconcilers, API clients, config, builders (no import from `wazuh/`)
+   - `wazuh5/`: Wazuh 5 cluster, credentials, backups, migration; `wazuh5/content/` talks to the Content Manager API
+   - `adapters/`: Kubernetes, OpenSearch HTTP, Wazuh API and secrets adapters
    - `certificates/`: TLS certificate management (reconciler, generation, SANs)
    - `networking/`: Networking reconcilers and builders (Gateway API, Ingress)
    - `shared/`: Cross-cutting concerns (affinity, PDB, drain state machine, config, storage, patch)
@@ -154,30 +161,31 @@ make test       # Run unit tests
    - `monitoring/`: ServiceMonitor reconciliation
    - `telemetry/`: OpenTelemetry tracing
 4. **Public API Layer** (`pkg/`): Stable public packages (constants, config, dns, logging, version, versions)
-   - `pkg/versions/`: Wazuh↔OpenSearch version mapping, hot reload support detection
+   - `pkg/versions/`: Wazuh↔OpenSearch version mapping (`versions.go` for 4.9.0 to 4.14.11, `wazuh5.go` for 5.0.0), hot reload support detection
 
 ## Configuration Management
 
-- **Environment Variables**: Passed via Deployment spec
-- **ConfigMaps**: For Wazuh/OpenSearch configuration files
-- **Secrets**: For credentials (auto-generated by operator)
-- **CRDs**: Declarative configuration via Custom Resources
+- **Environment Variables**: passed through the Deployment spec
+- **ConfigMaps**: Wazuh and OpenSearch configuration files
+- **Secrets**: credentials (generated by the operator)
+- **CRDs**: declarative configuration through Custom Resources
 
 ## OpenTelemetry Configuration
 
-The operator supports optional OpenTelemetry distributed tracing, configured via environment variables:
+The operator supports optional OpenTelemetry tracing. Standard environment variables configure it. The main ones are below; [OpenTelemetry](../usage/features/opentelemetry.md) lists them all.
 
 | Variable                      | Default          | Description                                                                    |
 | ----------------------------- | ---------------- | ------------------------------------------------------------------------------ |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | (disabled)       | OTLP gRPC endpoint (e.g., `localhost:4317`). Tracing is disabled when not set. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | (disabled)       | OTLP endpoint (e.g., `localhost:4317`). Tracing is disabled when not set.      |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc`           | Transport: `grpc` or `http`                                                    |
 | `OTEL_EXPORTER_OTLP_INSECURE` | `false`          | Use insecure connection (no TLS)                                               |
 | `OTEL_SERVICE_NAME`           | `wazuh-operator` | Service name in traces                                                         |
 | `OTEL_SERVICE_VERSION`        | `0.1.0`          | Service version in traces                                                      |
 
 ### Instrumented Components
 
-- **Wazuh API calls**: HTTP requests to Wazuh Manager API
-- **OpenSearch API calls**: HTTP requests to OpenSearch REST API
-- **OpenSearch HTTP adapter**: HTTP requests via OpenSearch adapter
+- **Wazuh API calls**: HTTP requests to the Wazuh Manager API
+- **OpenSearch API calls**: HTTP requests to the OpenSearch REST API
+- **OpenSearch HTTP adapter**: HTTP requests through the OpenSearch adapter
 
-All HTTP clients automatically propagate trace context and record spans for external API calls.
+Every HTTP client propagates the trace context and records a span for each external API call.

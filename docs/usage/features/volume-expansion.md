@@ -1,22 +1,22 @@
 # PVC Volume Expansion
 
-This guide explains how to expand storage volumes for Wazuh cluster components.
+This guide explains how to expand the storage volumes of a `WazuhCluster` (Wazuh 4.x). For Wazuh 5, see [WazuhClusterV5](../CRD-REFERENCE.md#wazuhclusterv5).
 
 ## Overview
 
-The Wazuh Operator supports online PVC (PersistentVolumeClaim) expansion for:
+The Wazuh Operator expands PersistentVolumeClaims (PVCs) online for:
 
 - **Indexer**: OpenSearch data nodes
 - **Manager Master**: Wazuh Manager master node
 - **Manager Workers**: Wazuh Manager worker nodes
 
-Volume expansion allows you to increase storage capacity without downtime, provided your StorageClass supports it.
+If your StorageClass supports it, you can grow storage without downtime.
 
 ## Prerequisites
 
 ### StorageClass Requirements
 
-Your StorageClass must have `allowVolumeExpansion: true` enabled:
+Your StorageClass must set `allowVolumeExpansion: true`:
 
 ```yaml
 apiVersion: storage.k8s.io/v1
@@ -29,7 +29,7 @@ parameters:
   type: gp3
 ```
 
-To check if your StorageClass supports expansion:
+To check whether your StorageClasses support expansion:
 
 ```bash
 kubectl get storageclass -o custom-columns=NAME:.metadata.name,ALLOW_EXPANSION:.allowVolumeExpansion
@@ -37,13 +37,13 @@ kubectl get storageclass -o custom-columns=NAME:.metadata.name,ALLOW_EXPANSION:.
 
 ### Kubernetes Version
 
-Volume expansion is supported in Kubernetes 1.11+ (beta) and stable in 1.25+.
+Volume expansion is beta since Kubernetes 1.11 and stable since 1.24.
 
 ## Expanding Storage
 
 ### Method 1: Update WazuhCluster Spec
 
-Simply update the `storageSize` field in your WazuhCluster spec:
+Increase the `storageSize` fields in your WazuhCluster spec:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -69,7 +69,7 @@ kubectl apply -f wazuhcluster.yaml
 
 ### Method 2: Helm Upgrade
 
-If using Helm, update your values:
+If you deploy with Helm, set the new sizes in your values:
 
 ```bash
 helm template wazuh-cluster ./charts/wazuh-cluster \
@@ -84,7 +84,7 @@ helm template wazuh-cluster ./charts/wazuh-cluster \
 
 ### Check WazuhCluster Status
 
-The expansion progress is tracked in the `status.volumeExpansion` field:
+The operator reports progress in `status.volumeExpansion`, with one entry per component (`indexerExpansion`, `managerMasterExpansion`, `managerWorkersExpansion`):
 
 ```bash
 kubectl get wazuhcluster wazuh -o jsonpath='{.status.volumeExpansion}' | jq
@@ -99,8 +99,8 @@ Example output during expansion:
     "requestedSize": "100Gi",
     "currentSize": "50Gi",
     "message": "Expanding PVCs: 2 completed, 1 pending",
-    "pvcsExpanded": ["data-wazuh-indexer-0", "data-wazuh-indexer-1"],
-    "pvcsPending": ["data-wazuh-indexer-2"],
+    "pvcsExpanded": ["indexer-data-wazuh-indexer-0", "indexer-data-wazuh-indexer-1"],
+    "pvcsPending": ["indexer-data-wazuh-indexer-2"],
     "lastTransitionTime": "2025-01-15T10:30:00Z"
   },
   "managerMasterExpansion": {
@@ -108,7 +108,7 @@ Example output during expansion:
     "requestedSize": "40Gi",
     "currentSize": "40Gi",
     "message": "All 1 PVC(s) expanded successfully to 40Gi",
-    "pvcsExpanded": ["data-wazuh-manager-master-0"],
+    "pvcsExpanded": ["wazuh-data-wazuh-manager-master-0"],
     "lastTransitionTime": "2025-01-15T10:28:00Z"
   }
 }
@@ -125,7 +125,7 @@ Example output during expansion:
 
 ### Check PVC Status
 
-Monitor individual PVC expansion:
+Follow each PVC:
 
 ```bash
 kubectl get pvc -l app.kubernetes.io/instance=wazuh -o wide
@@ -134,17 +134,17 @@ kubectl get pvc -l app.kubernetes.io/instance=wazuh -o wide
 Check PVC conditions:
 
 ```bash
-kubectl describe pvc data-wazuh-indexer-0
+kubectl describe pvc indexer-data-wazuh-indexer-0
 ```
 
 Look for these conditions:
 
-- `Resizing`: Volume is being resized by the storage provider
-- `FileSystemResizePending`: Volume resized, waiting for filesystem resize (requires pod restart)
+- `Resizing`: the storage provider is resizing the volume
+- `FileSystemResizePending`: the volume is resized and the filesystem resize waits for a pod restart
 
 ### View Events
 
-Check for expansion-related events:
+List the expansion events:
 
 ```bash
 kubectl get events --field-selector involvedObject.kind=WazuhCluster,involvedObject.name=wazuh --sort-by='.lastTimestamp'
@@ -164,33 +164,23 @@ Event types:
 
 ### No Volume Shrinking
 
-Kubernetes does not support PVC shrinking. Attempting to decrease `storageSize` will:
+Kubernetes cannot shrink a PVC. If you decrease `storageSize`, the operator rejects the change, emits a `StorageSizeDecreaseRejected` warning event and keeps the current size.
 
-- Be rejected by the operator
-- Generate a `StorageSizeDecreaseRejected` warning event
-- Leave the current size unchanged
+To reduce storage:
 
-If you need to reduce storage, you must:
-
-1. Create a new cluster with smaller volumes
-2. Migrate data to the new cluster
-3. Delete the old cluster
+1. Create a new cluster with smaller volumes.
+2. Migrate the data to the new cluster.
+3. Delete the old cluster.
 
 ### StatefulSet VolumeClaimTemplates
 
-StatefulSet VolumeClaimTemplates are immutable. The operator handles this by:
+StatefulSet VolumeClaimTemplates are immutable. The operator therefore patches the existing PVCs directly and leaves the VolumeClaimTemplate unchanged.
 
-- Patching existing PVCs directly
-- Not modifying the StatefulSet VolumeClaimTemplate
-
-New pods created after expansion will still use the old template size until the StatefulSet is recreated.
+New pods created after the expansion still get the old template size until the StatefulSet is recreated.
 
 ### Filesystem Resize
 
-Some storage providers require a pod restart for filesystem resize:
-
-- The operator tracks this via the `FileSystemResizePending` condition
-- Pods may need to be restarted manually or via rolling update
+Some storage providers need a pod restart to resize the filesystem. The operator tracks this through the `FileSystemResizePending` condition. You may have to restart the pods yourself, or with a rolling restart:
 
 ```bash
 # Force pod restart for filesystem resize
@@ -204,13 +194,13 @@ kubectl rollout restart statefulset wazuh-indexer -n wazuh
 1. **Check StorageClass**:
 
    ```bash
-   kubectl get storageclass $(kubectl get pvc data-wazuh-indexer-0 -o jsonpath='{.spec.storageClassName}') -o yaml
+   kubectl get storageclass $(kubectl get pvc indexer-data-wazuh-indexer-0 -o jsonpath='{.spec.storageClassName}') -o yaml
    ```
 
    Ensure `allowVolumeExpansion: true` is set.
 
 2. **Check operator RBAC**:
-   The operator needs permissions to patch PVCs and read StorageClasses.
+   The operator needs permission to patch PVCs and read StorageClasses.
 
 3. **Check operator logs**:
 
@@ -223,7 +213,7 @@ kubectl rollout restart statefulset wazuh-indexer -n wazuh
 1. **Check PVC conditions**:
 
    ```bash
-   kubectl describe pvc data-wazuh-indexer-0
+   kubectl describe pvc indexer-data-wazuh-indexer-0
    ```
 
 2. **Check CSI driver logs**:
@@ -247,10 +237,10 @@ kubectl rollout restart statefulset wazuh-indexer -n wazuh
    ```
 
 2. **Check storage provider quotas**:
-   Ensure you haven't exceeded cloud provider storage limits.
+   Check that you have not hit your cloud provider's storage limits.
 
 3. **Verify available storage**:
-   Some providers require available capacity in the storage pool.
+   Some providers need free capacity in the storage pool.
 
 ## Example: Production Expansion
 

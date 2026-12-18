@@ -1,14 +1,16 @@
 # Log Rotation
 
-The Wazuh Operator provides automated log rotation for manager pods through a Kubernetes CronJob. This feature helps manage disk space by automatically cleaning up old log files.
+The Wazuh Operator can clean up old manager log files on a schedule, through a Kubernetes CronJob, to keep the manager volumes from filling up.
+
+Log rotation is a `WazuhCluster` (Wazuh 4.x) feature. For Wazuh 5, see [WazuhClusterV5](../CRD-REFERENCE.md#wazuhclusterv5).
 
 ## Overview
 
-When enabled, the operator creates a CronJob that periodically executes a cleanup script on all manager pods (master and workers). The script can delete files based on age, size, or both.
+When you enable it, the operator creates a CronJob that runs a cleanup script on every manager pod (master and workers). The script deletes files by age, by size, or both.
 
 ## Configuration
 
-Log rotation is configured in the `manager.logRotation` section of the WazuhCluster spec:
+Configure log rotation in the `manager.logRotation` section of the WazuhCluster spec:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -43,10 +45,10 @@ spec:
 
 ## Combination Modes
 
-The `combinationMode` field controls how age and size filters work together:
+`combinationMode` sets how the age and size filters combine:
 
-- **`or`** (default): Delete files that are old OR large. This is more aggressive cleanup.
-- **`and`**: Delete only files that are old AND large. This is more conservative.
+- **`or`** (default): delete files that are old OR large. This cleans up more.
+- **`and`**: delete only files that are old AND large. This cleans up less.
 
 ### Examples
 
@@ -59,7 +61,7 @@ With `retentionDays: 7` and `maxFileSizeMB: 100`:
 
 ## Schedule Format
 
-The schedule uses standard cron format:
+The schedule uses the standard cron format:
 
 ```text
 ┌───────────── minute (0 - 59)
@@ -81,12 +83,12 @@ Common schedules:
 
 ## Default Paths
 
-By default, the following paths are cleaned:
+By default, the CronJob cleans these paths:
 
 - `/var/ossec/logs/alerts/` - Alert log files
 - `/var/ossec/logs/archives/` - Archive log files
 
-You can customize the paths to include other log directories:
+To clean other log directories, list them in `paths`:
 
 ```yaml
 logRotation:
@@ -99,27 +101,27 @@ logRotation:
 
 ## How It Works
 
-1. The operator creates a CronJob in the same namespace as the WazuhCluster
-2. At the scheduled time, the CronJob runs a Job
-3. The Job pod uses `kubectl exec` to run cleanup commands on each manager pod
-4. Files matching the age/size criteria are deleted
+1. The operator creates a CronJob, `<cluster-name>-log-rotation`, in the namespace of the WazuhCluster.
+2. At the scheduled time, the CronJob runs a Job.
+3. The Job pod runs `find` on each manager pod through `kubectl exec`.
+4. `find` deletes the files that match the age and size criteria.
 
-The CronJob selects manager pods using the label:
+The Job selects the manager pods of its cluster with these labels:
 
 ```text
-app.kubernetes.io/component=manager
+app.kubernetes.io/component=manager,app.kubernetes.io/instance=<cluster-name>
 ```
 
-This matches both master and worker manager pods.
+They match both the master and the worker pods.
 
 ## RBAC Requirements
 
-The log rotation feature requires additional RBAC permissions. The operator's ServiceAccount needs:
+The Job runs under its own ServiceAccount, `<cluster-name>-log-rotation`. The operator creates it, with a Role and RoleBinding of the same name that grant:
 
-- `pods/exec` permission to execute commands in manager pods
-- `pods` list/get permission to find manager pods
+- `get` and `list` on `pods`, to find the manager pods
+- `create` on `pods/exec`, to run the cleanup in them
 
-These permissions are included in the operator's default RBAC configuration.
+The operator's default RBAC lets it create these resources.
 
 ## Verifying Log Rotation
 
@@ -148,7 +150,7 @@ kubectl logs -n wazuh job/$JOB
 
 ### Manual Trigger
 
-To test log rotation manually:
+To test log rotation by hand:
 
 ```bash
 kubectl create job --from=cronjob/<cluster-name>-log-rotation manual-test -n wazuh
@@ -174,16 +176,16 @@ kubectl create job --from=cronjob/<cluster-name>-log-rotation manual-test -n waz
 
 If jobs fail with permission errors:
 
-1. Check RBAC permissions:
+1. Check the Job's RBAC permissions:
 
    ```bash
-   kubectl auth can-i create pods/exec --as=system:serviceaccount:wazuh:wazuh-operator
+   kubectl auth can-i create pods/exec -n wazuh --as=system:serviceaccount:wazuh:<cluster-name>-log-rotation
    ```
 
-2. Verify the ServiceAccount has the required ClusterRole bindings
+2. Check that the `<cluster-name>-log-rotation` Role and RoleBinding exist
 
 ### No Files Deleted
 
-1. Check the retention settings match your expectations
-2. Verify the paths are correct
-3. Review the job logs for details on what files were evaluated
+1. Check that the retention settings match your expectations
+2. Check the paths
+3. Read the job logs to see which files were evaluated

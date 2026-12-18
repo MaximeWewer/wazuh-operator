@@ -1,21 +1,23 @@
 # Credentials Management
 
-This guide explains how the Wazuh Operator manages credentials for OpenSearch and Wazuh API components.
+This guide explains how the Wazuh Operator manages the credentials of the indexer (OpenSearch) and the Wazuh API.
+
+It applies to `WazuhCluster` (Wazuh 4.x). `WazuhClusterV5` handles its passwords differently: see [WazuhClusterV5](../CRD-REFERENCE.md#wazuhclusterv5).
 
 ## Overview
 
-The Wazuh Operator follows a **secure-by-default** approach for credential management:
+The operator is secure by default:
 
-- **No hardcoded default passwords** - All passwords are generated dynamically
-- **Cryptographically secure** - Uses `crypto/rand` for password generation
-- **Kubernetes Secrets** - All credentials stored in Kubernetes Secrets
-- **User override** - Users can provide custom credentials via Helm values or external secrets
+- **Generated passwords**: the operator ships no default password. It generates each one at deployment time.
+- **Cryptographically secure**: generation uses `crypto/rand`.
+- **Kubernetes Secrets**: every credential is stored in a Kubernetes Secret.
+- **User override**: you can supply your own credentials through Helm values or existing Secrets.
 
 ## Auto-Generated Credentials
 
 ### OpenSearch Admin Password
 
-When deploying a WazuhCluster, the operator automatically generates a **24-character random password** for the OpenSearch admin user.
+When you deploy a WazuhCluster, the operator generates a **24-character random password** for the OpenSearch `admin` user.
 
 **Secret location:**
 
@@ -37,14 +39,9 @@ kubectl get secret -n wazuh wazuh-indexer-credentials \
 
 ### Wazuh API Password
 
-When monitoring with Wazuh exporter is enabled, the operator generates a **20-character random password** with special characters for the Wazuh API.
+The operator generates a **20-character random password** for the Wazuh API user. The manager reads it at startup, and the Wazuh exporter sidecar uses it when monitoring is enabled.
 
-**Password requirements:**
-
-- Minimum 20 characters
-- Contains alphanumeric characters
-- Contains at least one special character from: `. * + ? -`
-- Must **not** contain backslash (`\`) characters
+The generated password contains at least one lowercase letter, one uppercase letter, one digit and one special character from `. * + ? - @ # $ %`.
 
 **Secret location:**
 
@@ -57,16 +54,16 @@ kubectl get secret -n <namespace> <cluster-name>-api-credentials -o yaml
 ```bash
 # Get API password
 kubectl get secret -n wazuh wazuh-api-credentials \
-  -o jsonpath='{.data.password}' | base64 -d
+  -o jsonpath='{.data.api-password}' | base64 -d
 
 # Get API username (always "wazuh")
 kubectl get secret -n wazuh wazuh-api-credentials \
-  -o jsonpath='{.data.username}' | base64 -d
+  -o jsonpath='{.data.api-username}' | base64 -d
 ```
 
 ### Wazuh Cluster Key
 
-The operator generates a **32-character hex key** (equivalent to `openssl rand -hex 16`) for cluster node communication.
+The operator generates a **32-character hex key** (equivalent to `openssl rand -hex 16`). The manager nodes use it to talk to each other.
 
 **Secret location:**
 
@@ -83,17 +80,20 @@ kubectl get secret -n wazuh wazuh-cluster-key \
 
 ## Password Validation
 
-The operator validates all passwords (both auto-generated and user-provided) against the following rules:
+The operator validates the passwords you supply. Generated passwords always pass.
 
-- Backslash (`\`) characters are **not allowed**. The backslash character is incompatible with Wazuh JSON configuration and will cause parsing errors. This validation is enforced in `internal/validation/password_validation.go`.
+| Password | Rules |
+|----------|-------|
+| Wazuh API | At least 8 characters, with one lowercase letter, one uppercase letter, one digit and one special character (for example `. * + ? - _ @ # $ % &`). No backslash (`\`): it breaks the JSON configuration Wazuh stores the password in. |
+| Indexer admin | No `&`, backslash (`\`), double quote (`"`), newline or carriage return. The manager image writes this password into `filebeat.yml` with `sed`, and these characters would corrupt it without any error. |
 
-If a custom password fails validation, the operator will reject it during reconciliation and emit a warning event.
+The rules live in `internal/validation/password_validation.go`. When a password fails, reconciliation stops with an error that lists the failed rules.
 
 ## Custom Credentials
 
 ### Via Helm Chart Values
 
-You can provide custom credentials when installing the wazuh-cluster Helm chart:
+You can set custom credentials when you install the `wazuh-cluster` Helm chart:
 
 ```yaml
 # values.yaml
@@ -107,9 +107,6 @@ secrets:
   wazuhApi:
     username: wazuh
     password: MySecureWazuhPassword.2025
-
-  # Cluster key (32 hex characters)
-  clusterKey: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"
 ```
 
 ```bash
@@ -120,7 +117,7 @@ helm template wazuh-cluster oci://ghcr.io/maximewewer/charts/wazuh-cluster \
 
 ### Via External Secrets
 
-Reference pre-existing Kubernetes secrets:
+To use Secrets that already exist, reference them in the spec:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -129,7 +126,7 @@ metadata:
   name: wazuh
 spec:
   indexer:
-    credentialsRef:
+    credentials:
       secretName: my-opensearch-credentials
       usernameKey: username
       passwordKey: password
@@ -148,52 +145,48 @@ spec:
 | Secret Name | Keys | Description |
 |------------|------|-------------|
 | `<cluster>-indexer-credentials` | `admin-username`, `admin-password` | OpenSearch admin credentials |
-| `<cluster>-api-credentials` | `username`, `password` | Wazuh API credentials |
+| `<cluster>-api-credentials` | `api-username`, `api-password` | Wazuh API credentials |
 | `<cluster>-cluster-key` | `cluster-key` | Wazuh cluster communication key |
-| `<cluster>-manager-certs` | `root-ca.pem`, `node.pem`, `node-key.pem` | Manager TLS certificates |
-| `<cluster>-indexer-certs` | `root-ca.pem`, `admin.pem`, `admin-key.pem` | Indexer TLS certificates |
-| `<cluster>-dashboard-certs` | `root-ca.pem`, `dashboard.pem`, `dashboard-key.pem` | Dashboard TLS certificates |
+
+The TLS certificates are stored in their own Secrets (`tls.crt`, `tls.key`, `ca.crt`). See [Certificate Secrets](tls.md#certificate-secrets).
 
 ## Credential Recovery (PVC Reuse)
 
-When a WazuhCluster CR is deleted and recreated, PersistentVolumeClaims (PVCs) may survive the deletion (depending on your `reclaimPolicy`). In this scenario:
+When you delete and recreate a WazuhCluster CR, its PersistentVolumeClaims (PVCs) can survive, depending on your `reclaimPolicy`. Then:
 
-1. The operator generates **new random passwords** for the recreated cluster
-2. The OpenSearch security index on the existing PVC still contains the **old password hashes**
-3. OpenSearch only reads `internal_users.yml` from disk on first initialization (when the security index doesn't exist)
+1. The operator generates **new random passwords** for the recreated cluster.
+2. The OpenSearch security index on the old PVC still holds the **old password hashes**.
+3. OpenSearch reads `internal_users.yml` from disk only on first initialization, when the security index doesn't exist yet.
 
-This causes an authentication mismatch: the new passwords don't match the old hashes stored in the security index.
+The new passwords no longer match the hashes in the security index.
 
 ### Automatic Recovery
 
-The operator automatically detects and recovers from this situation:
+The operator pushes credentials with `securityadmin.sh`, which authenticates with the **TLS admin certificate** instead of a password. A stale password in the security index therefore cannot block it:
 
-1. During credential synchronization, the operator attempts to update passwords via the OpenSearch REST API
-2. If the REST API returns a `401 Unauthorized` or `403 Forbidden` error, the operator detects the mismatch
-3. The operator falls back to `securityadmin.sh`, which authenticates using **TLS admin certificates** (not passwords) to force-push the new `internal_users.yml` into the OpenSearch security index
-4. The dashboard deployment is automatically restarted to pick up the new credentials
-5. On the next reconciliation cycle, the REST API succeeds with the new passwords
+1. The operator hashes the credentials Secret and `internal_users.yml`, and compares them with the hash stored in the cluster status.
+2. When either changed, it pushes `internal_users.yml` into the security index with `securityadmin.sh`.
+3. When the credentials changed, it restarts the indexer, the manager master and workers, and the dashboard. They read the credentials from environment variables at startup.
 
-You can observe this recovery in the operator logs:
+You can follow this in the operator logs:
 
 ```
-REST API returned auth error during credential sync, attempting recovery via securityadmin.sh
-Credentials pushed via securityadmin.sh, will sync via REST API on next reconciliation
-Dashboard restart triggered after credential recovery
+Applying internal_users via securityadmin.sh
+Security credentials synced successfully
 ```
 
-A Kubernetes event `SecurityCredentialsRecovered` is also emitted on the WazuhCluster resource.
+The operator also emits a `SecurityCredentialsSynced` event on the WazuhCluster resource.
 
 ### Manual Recovery
 
-If automatic recovery fails for any reason:
+If automatic recovery fails:
 
 ```bash
 # 1. Check the operator logs for errors
 kubectl logs -n <operator-namespace> deploy/wazuh-operator-controller-manager | grep securityadmin
 
 # 2. Verify the indexer pod is running
-kubectl get pods -n <namespace> -l app.kubernetes.io/component=wazuh-indexer
+kubectl get pods -n <namespace> -l app.kubernetes.io/component=indexer
 
 # 3. Manually run securityadmin.sh if needed
 kubectl exec -n <namespace> <cluster-name>-indexer-0 -- bash -c \
@@ -221,7 +214,7 @@ secrets/
 
 ### 2. Use External Secret Managers
 
-For production, consider using:
+In production, store credentials in an external secret manager:
 
 - **HashiCorp Vault** with External Secrets Operator
 - **AWS Secrets Manager**
@@ -256,13 +249,10 @@ spec:
 
 ### 3. Rotate Credentials Regularly
 
-```bash
-# Delete the secret to trigger regeneration
-kubectl delete secret -n wazuh wazuh-indexer-credentials
+Delete the Secret. The operator owns it, so the deletion triggers a reconciliation that generates a new password and pushes it as described in [Automatic Recovery](#automatic-recovery):
 
-# Force reconciliation
-kubectl annotate wazuhcluster wazuh -n wazuh --overwrite \
-  wazuh.com/force-reconcile=$(date +%s)
+```bash
+kubectl delete secret -n wazuh wazuh-indexer-credentials
 ```
 
 ### 4. Restrict Secret Access

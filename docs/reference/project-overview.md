@@ -2,7 +2,9 @@
 
 ## Executive Summary
 
-**Wazuh Operator** is a Kubernetes operator for managing Wazuh security monitoring platform deployments. It provides declarative management of Wazuh clusters through Custom Resource Definitions (CRDs), enabling automated deployment, configuration, and lifecycle management of Wazuh components on Kubernetes.
+**Wazuh Operator** is a Kubernetes operator for Wazuh deployments. You declare Wazuh clusters through Custom Resource Definitions (CRDs). The operator then deploys, configures and manages the lifecycle of each Wazuh component.
+
+It supports Wazuh 4.9.0 to 4.14.11 (`WazuhCluster`) and, in alpha, Wazuh 5.0.0 (`WazuhClusterV5`). The supported versions live in `pkg/versions/versions.go` and `pkg/versions/wazuh5.go`.
 
 ## Project Information
 
@@ -10,7 +12,7 @@
 - **Purpose**: Kubernetes operator for Wazuh security platform
 - **License**: Apache License 2.0
 - **Repository**: <https://github.com/MaximeWewer/wazuh-operator>
-- **Language**: Go 1.26
+- **Language**: Go 1.27
 - **Framework**: Kubebuilder v4 with controller-runtime
 - **Target**: Kubernetes 1.25+
 
@@ -18,7 +20,7 @@
 
 For detailed technology decisions and justifications, see [Technology Stack](technology-stack.md).
 
-**Key Technologies**: Go 1.26, Kubebuilder v4, controller-runtime, Ginkgo/Gomega, Prometheus, OpenTelemetry
+**Key Technologies**: Go 1.27, Kubebuilder v4, controller-runtime, Ginkgo/Gomega, Prometheus, OpenTelemetry
 
 ## Architecture Type
 
@@ -26,8 +28,8 @@ For detailed technology decisions and justifications, see [Technology Stack](tec
 
 The operator follows the standard Kubernetes operator pattern with:
 
-- 29 Custom Resource Definitions (CRDs)
-- 29 reconciliation controllers
+- 40 Custom Resource Definitions (CRDs): 31 in `resources.wazuh.com/v1`, 9 in `resources.wazuh.com/v1alpha1` (Wazuh 5)
+- 36 reconciliation controllers
 - Declarative resource management
 - Continuous reconciliation loops
 - Event-driven architecture
@@ -38,60 +40,61 @@ The operator follows the standard Kubernetes operator pattern with:
 
 **Organization**: Layered architecture
 
-- **API Layer** (`api/v1/`): CRD type definitions (v1 storage version)
-- **Controller Layer** (`controllers/`): Main reconciliation controllers
-- **Business Logic Layer** (`internal/wazuh/`, `internal/opensearch/`): Domain-specific implementations
-- **Cross-Cutting Layer** (`internal/certificates/`, `internal/networking/`, `internal/shared/`): Shared concerns
+- **API Layer** (`api/v1/`, `api/v1alpha1/`): CRD type definitions. `v1` holds the Wazuh 4.x and shared kinds; `v1alpha1` holds the Wazuh 5 kinds.
+- **Controller Layer** (`controllers/`): reconciliation controllers
+- **Business Logic Layer** (`internal/wazuh/`, `internal/opensearch/`, `internal/wazuh5/`): domain-specific implementations
+- **Cross-Cutting Layer** (`internal/certificates/`, `internal/networking/`, `internal/shared/`): shared concerns
 - **Validation Layer** (`internal/validation/`): CRD validation logic
 - **Telemetry Layer** (`internal/telemetry/`): OpenTelemetry tracing
-- **Public API Layer** (`pkg/`): Stable public packages (constants, config, dns, logging, version, versions)
+- **Public API Layer** (`pkg/`): stable public packages (constants, config, dns, logging, version, versions)
 - **Resource Builders** (`internal/*/builder/`): Kubernetes resource generation
-- **Entry Point** (`cmd/wazuh-operator/`): Application startup
+- **Entry Point** (`cmd/wazuh-operator/`): application startup
 
 ## Key Features
 
 ### Core Functionality
 
-- **Declarative Cluster Management**: Define entire Wazuh cluster via YAML
-- **Automated Deployment**: Provisions Manager, Indexer, and Dashboard automatically
-- **Component Management**: 29 CRDs covering all aspects of Wazuh deployment
+- **Declarative Cluster Management**: define a whole Wazuh cluster in YAML
+- **Automated Deployment**: the operator provisions the manager, indexer and dashboard
+- **Component Management**: 40 CRDs cover clusters, content, security, backups and indices
+- **Wazuh 5 (alpha)**: `WazuhClusterV5`, enrollment tokens, backups, content in the indexer's Content Manager, and migration from 4.14 (`WazuhMigration`)
 
 ### Wazuh Management
 
-- **Rule & Decoder Management**: Declarative Wazuh detection rules and log decoders
-- **Filebeat Configuration**: Automated log forwarding configuration
-- **Certificate Management**: Auto-generated TLS certificates with hot reload (Wazuh 4.9+)
-- **Log Rotation**: Automated log cleanup via CronJob
+- **Rule & Decoder Management**: declarative Wazuh detection rules, log decoders and CDB lists
+- **Filebeat Configuration**: automated log forwarding configuration
+- **Certificate Management**: auto-generated TLS certificates with hot reload (Wazuh 4.9+)
+- **Log Rotation**: automated log cleanup through a CronJob
 
 ### OpenSearch Integration
 
-- **Security Management**: Users, roles, role mappings, tenants, action groups
-- **Index Management**: Index templates, component templates, ISM policies
-- **Backup & Restore**: Snapshot repositories, scheduled/manual snapshots, point-in-time restore
+- **Security Management**: users, roles, role mappings, tenants, action groups
+- **Index Management**: index templates, component templates, ISM policies
+- **Backup & Restore**: snapshot repositories, scheduled and manual snapshots, point-in-time restore
 - **Advanced Topology**: NodePools with dedicated roles (master, data, ingest, ml, coordinating)
 
 ### Operational Features
 
-- **High Availability**: Multi-node deployments with pod disruption budgets
+- **High Availability**: multi-node deployments with pod disruption budgets
 - **Monitoring**: Prometheus exporters and ServiceMonitor integration
-- **Drain Strategy**: Safe scale-down with drain coordination
-- **Volume Expansion**: Dynamic PVC size increases
-- **Upgrade Management**: Rolling updates with zero-downtime
+- **Drain Strategy**: safe scale-down with drain coordination
+- **Volume Expansion**: dynamic PVC size increases
+- **Upgrade Management**: zero-downtime rolling updates
 
 ### Deployment Options
 
-- **Helm Charts**: Operator chart + Cluster chart
-- **kubectl**: Direct manifest deployment
-- **Inline Mode**: Define components directly in WazuhCluster CR
+- **Helm Charts**: operator chart and cluster chart
+- **kubectl**: direct manifest deployment
+- **Inline Mode**: define components directly in the WazuhCluster CR
 
 ## Project Statistics
 
-- **CRDs**: 29 Custom Resource Definitions
-- **Controllers**: 29 Kubernetes controllers
-- **Go Packages**: 30+ internal packages, 6 public packages
-- **Lines of Code**: ~50,000+ (estimated)
-- **Documentation Files**: 53+ markdown files
-- **Test Files**: Unit, integration (envtest), and E2E tests with Ginkgo/Gomega
+- **CRDs**: 40 Custom Resource Definitions
+- **Controllers**: 36 Kubernetes controllers
+- **Go Packages**: 70+ internal packages, 6 public packages
+- **Lines of Code**: ~110,000 lines of Go, plus ~44,000 lines of tests
+- **Documentation Files**: 64 markdown files under `docs/`
+- **Test Files**: unit tests (Go `testing`), integration tests (envtest, Ginkgo/Gomega), and E2E tests for Wazuh 4.x and Wazuh 5
 
 ## Managed Resources
 
@@ -109,7 +112,7 @@ The operator creates and manages:
 
 ## Target Environment
 
-- **Kubernetes**: 1.25+ (tested on 1.25-1.30)
+- **Kubernetes**: 1.25+
 - **Resources**: 16GB+ RAM recommended
 - **Storage**: Dynamic PersistentVolume provisioning required
 - **Networking**: ClusterIP services, optional Ingress
@@ -117,12 +120,12 @@ The operator creates and manages:
 
 ## Development Status
 
-**Current Version**: v1 (storage version)
+**API versions**: `v1` (storage version, Wazuh 4.x and shared kinds) and `v1alpha1` (Wazuh 5 kinds, alpha)
 
 **Completed Features**:
 
 - Core operator functionality
-- All 29 CRDs implemented
+- All 40 CRDs implemented
 - TLS with auto-generation and hot reload
 - Prometheus monitoring integration
 - Advanced indexer topology (NodePools)
@@ -137,7 +140,8 @@ The operator creates and manages:
 - NetworkPolicies
 - Admission webhooks (validation + mutation)
 - Custom certificates (BYO certs)
-- Multiple WazuhCluster support (across namespaces or within same namespace)
+- Multiple WazuhCluster support (across namespaces or within the same namespace)
+- Wazuh 5.0 support (alpha): `WazuhClusterV5` and its companion kinds
 
 ## Getting Started
 
@@ -146,7 +150,7 @@ The operator creates and manages:
 ```bash
 # Install operator
 helm template wazuh-operator oci://ghcr.io/maximewewer/charts/wazuh-operator \
-  --namespace wazuh-operator | kubectl apply -f -
+  --namespace wazuh-operator | kubectl apply --server-side -f -
 
 # Deploy Wazuh cluster
 helm template wazuh-cluster oci://ghcr.io/maximewewer/charts/wazuh-cluster \
@@ -197,7 +201,7 @@ make install run
 | Dynamic Configuration  | Yes                | No         | No     |
 | Self-Healing           | Yes                | Limited    | No     |
 | Status Reporting       | Rich               | No         | No     |
-| Validation             | Webhooks (planned) | No         | No     |
+| Validation             | Webhooks           | No         | No     |
 | Lifecycle Management   | Automated          | Manual     | Manual |
 
 ## Contributors
@@ -206,9 +210,9 @@ Built with [Kubebuilder](https://book.kubebuilder.io/) and inspired by the [open
 
 ## AI-Assisted Development
 
-This project is documented for AI-assisted development. All generated documentation provides comprehensive context for AI agents to:
+The reference documents also give AI agents the context to:
 
-- Understand existing architecture
-- Plan new features consistently
-- Generate code following project conventions
-- Implement changes with full codebase context
+- Understand the existing architecture
+- Plan new features that fit it
+- Write code that follows the project conventions
+- Make changes with the full codebase in mind

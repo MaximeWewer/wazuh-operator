@@ -1,6 +1,6 @@
 # Filebeat Examples
 
-`WazuhFilebeat` configurations for forwarding Wazuh alerts to the indexer.
+`WazuhFilebeat` configurations that forward Wazuh alerts to the indexer.
 
 | File | Description |
 | ---- | ----------- |

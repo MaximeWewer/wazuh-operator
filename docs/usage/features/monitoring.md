@@ -1,10 +1,10 @@
 # Prometheus Monitoring
 
-The Wazuh Operator supports Prometheus monitoring through two exporters and ServiceMonitor integration.
+The Wazuh Operator exposes Prometheus metrics through two exporters and creates ServiceMonitors for the Prometheus Operator.
 
 ## Overview
 
-Monitoring can be enabled for both Wazuh Manager and OpenSearch Indexer components:
+You can enable monitoring for the Wazuh manager and the OpenSearch indexer:
 
 - **Wazuh Exporter**: Sidecar container that exposes Wazuh API metrics
 - **Indexer Exporter**: OpenSearch Prometheus plugin for cluster metrics
@@ -12,7 +12,7 @@ Monitoring can be enabled for both Wazuh Manager and OpenSearch Indexer componen
 
 ## Configuration
 
-Enable monitoring in the WazuhCluster spec:
+Enable monitoring in the `WazuhCluster` spec:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -42,7 +42,7 @@ spec:
 
 ## Wazuh Exporter
 
-The Wazuh exporter is deployed as a sidecar container on the manager master pod. It queries the Wazuh API and exposes metrics in Prometheus format.
+The operator runs the Wazuh exporter as a sidecar container (`prometheus-exporter`) on the manager master pod. It queries the Wazuh API and exposes the results in Prometheus format.
 
 ### Configuration Options
 
@@ -66,12 +66,12 @@ The Wazuh exporter is deployed as a sidecar container on the manager master pod.
 
 The exporter sidecar talks to the Wazuh API over HTTPS (`apiProtocol: https`).
 
-- `apiVerifySSL: true` (default) verifies the API certificate. The operator issues the Wazuh API cert from the cluster's **common CA** (the manager certs `ca.crt`, which also signs OpenSearch and Filebeat) and mounts that CA as `WAZUH_API_CA_FILE`. Override the CA with `apiCASecretRef`.
+- `apiVerifySSL: true` (default) verifies the API certificate. The operator issues the Wazuh API certificate from the cluster's **common CA**: the `ca.crt` in the manager certs, which also signs the OpenSearch and Filebeat certificates. The operator mounts that CA in the sidecar as `WAZUH_API_CA_FILE`. To use another CA, set `apiCASecretRef`.
 - `apiVerifySSL: false` skips certificate verification (`WAZUH_API_TLS_SKIP_VERIFY=true`).
 
 ### Available Metrics
 
-The Wazuh exporter provides metrics including:
+The Wazuh exporter provides metrics such as:
 
 - Agent status (active, disconnected, pending, never connected)
 - Agent count by OS and version
@@ -101,7 +101,7 @@ The OpenSearch Prometheus plugin exposes cluster health, node stats, and index m
 
 ### Available Metrics
 
-The indexer exporter provides metrics including:
+The indexer exporter provides metrics such as:
 
 - Cluster health and status
 - Node statistics (JVM, filesystem, network)
@@ -119,7 +119,7 @@ opensearch_jvm_memory_used_bytes{node="indexer-0"} 536870912
 
 ## ServiceMonitor
 
-When enabled, the operator creates ServiceMonitor resources for automatic Prometheus scraping.
+When you enable it, the operator creates ServiceMonitor resources so Prometheus scrapes the exporters automatically.
 
 ### Configuration Options
 
@@ -132,7 +132,7 @@ When enabled, the operator creates ServiceMonitor resources for automatic Promet
 
 ### Prometheus Operator Integration
 
-The ServiceMonitor requires the Prometheus Operator to be installed. Configure the labels to match your Prometheus selector:
+ServiceMonitors require the Prometheus Operator. Set the labels to match your Prometheus selector:
 
 ```yaml
 serviceMonitor:
@@ -143,10 +143,7 @@ serviceMonitor:
 
 ## Grafana Dashboards
 
-Example Grafana dashboards are available in `config/monitoring/`:
-
-- `wazuh-overview.json` - Wazuh cluster overview
-- `opensearch-cluster.json` - OpenSearch cluster health
+The Helm chart ships one Grafana dashboard, `charts/wazuh-operator/dashboards/certificates.json`. It tracks the certificate lifecycle, hot reloads and rolling restarts.
 
 ## Verifying Monitoring
 
@@ -154,10 +151,10 @@ Example Grafana dashboards are available in `config/monitoring/`:
 
 ```bash
 # Check Wazuh exporter sidecar
-kubectl get pods -n wazuh -l app.kubernetes.io/component=manager -o yaml | grep wazuh-exporter
+kubectl get pods -n wazuh -l app.kubernetes.io/component=manager-master -o yaml | grep prometheus-exporter
 
 # Check indexer pods
-kubectl get pods -n wazuh -l app.kubernetes.io/component=wazuh-indexer
+kubectl get pods -n wazuh -l app.kubernetes.io/component=indexer
 ```
 
 ### Check ServiceMonitors
@@ -170,15 +167,15 @@ kubectl get servicemonitors -n wazuh
 
 ```bash
 # Port-forward to exporter
-kubectl port-forward -n wazuh svc/wazuh-cluster-manager-master 9090:9090
+kubectl port-forward -n wazuh svc/wazuh-manager-master 9555:9555
 
 # Query metrics
-curl http://localhost:9090/metrics
+curl http://localhost:9555/metrics
 ```
 
 ### Check Prometheus Targets
 
-In the Prometheus UI, navigate to Status > Targets to verify the Wazuh targets are being scraped.
+In the Prometheus UI, open **Status > Targets** and check that Prometheus scrapes the Wazuh targets.
 
 ## Troubleshooting
 
@@ -188,18 +185,18 @@ For monitoring issues, see [Common Issues](../troubleshooting/common-issues.md).
 
 ```bash
 # Check exporter logs
-kubectl logs -n wazuh <manager-pod> -c wazuh-exporter
+kubectl logs -n wazuh <manager-pod> -c prometheus-exporter
 
 # Verify ServiceMonitor
 kubectl get servicemonitor -n wazuh
 
 # Test metrics endpoint
-kubectl exec -n wazuh <manager-pod> -c wazuh-exporter -- wget -qO- http://localhost:9090/metrics
+kubectl exec -n wazuh <manager-pod> -c prometheus-exporter -- wget -qO- http://localhost:9555/metrics
 ```
 
 ## Operator Health Probes
 
-The operator itself exposes health endpoints on port `8081` used by Kubernetes liveness and readiness probes.
+The operator exposes health endpoints on port `8081`. Kubernetes uses them for the liveness and readiness probes.
 
 | Endpoint | Probe | Description |
 |----------|-------|-------------|
@@ -211,8 +208,8 @@ The operator itself exposes health endpoints on port `8081` used by Kubernetes l
 | Check | Description |
 |-------|-------------|
 | `ping` | Always passes |
-| `informer-sync` | Kubernetes informer cache has fully synced |
-| `reconcile-watchdog` | Reconcile loop has run within the last 5 minutes |
+| `informer-sync` | The Kubernetes informer cache has fully synced |
+| `reconcile-watchdog` | The reconcile loop ran within the last 5 minutes |
 
 ### Verifying Health
 
@@ -232,7 +229,7 @@ healthz check passed
 
 ### Helm Configuration
 
-Health probe timing is configurable in `values.yaml`:
+Set the health probe timing in `values.yaml`:
 
 ```yaml
 operator:
@@ -248,7 +245,7 @@ operator:
 
 ## Operator Metrics
 
-The operator exposes its own Prometheus metrics (reconciliation counts, queue depth, etc.) on a configurable port.
+The operator exposes its own Prometheus metrics, such as reconciliation counts and queue depth, on a configurable port.
 
 ### Configuration
 
@@ -271,14 +268,14 @@ operator:
 | `metrics.secure` | bool | `false` | Serve metrics over HTTPS instead of HTTP |
 | `serviceMonitor.enabled` | bool | `false` | Create a ServiceMonitor for the operator |
 
-> **Note:** When `metrics.secure` is `true`, the ServiceMonitor is automatically configured with
-> `scheme: https` and `insecureSkipVerify: true`. When `false` (default), Prometheus scrapes
-> over plain HTTP.
+> **Note:** When `metrics.secure` is `true`, the chart sets `scheme: https` and
+> `insecureSkipVerify: true` on the ServiceMonitor. When it is `false` (default), Prometheus
+> scrapes over plain HTTP.
 >
-> If you see `http: TLS handshake error ... client sent an HTTP request to an HTTPS server` in
-> operator logs, it means Prometheus is scraping with HTTP but the operator is serving HTTPS.
-> Set `metrics.secure: false` to resolve this.
+> The operator log error `http: TLS handshake error ... client sent an HTTP request to an HTTPS server`
+> means Prometheus scrapes over HTTP while the operator serves HTTPS. Set `metrics.secure: false`
+> to fix it.
 
 ## Related Documentation
 
-- [OpenTelemetry](./opentelemetry.md) - Distributed tracing for debugging reconciliation loops and API calls
+- [OpenTelemetry](./opentelemetry.md): distributed tracing to debug reconciliation loops and API calls

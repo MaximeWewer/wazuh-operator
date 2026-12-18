@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Wazuh Operator implements **27 Kubernetes controllers** that watch Custom Resources and reconcile them to their desired state. Each controller follows the Kubernetes operator pattern with reconciliation loops. These controllers manage **27 Custom Resource Definitions (CRDs)**.
+The Wazuh Operator implements **36 Kubernetes controllers** (`controllers/*_controller.go`). Each watches Custom Resources and reconciles them to their desired state. Together they manage **40 Custom Resource Definitions (CRDs)**: 31 in `resources.wazuh.com/v1` and 9 Wazuh 5 kinds in `resources.wazuh.com/v1alpha1` (alpha).
 
 ## Controller Architecture
 
@@ -10,7 +10,7 @@ The Wazuh Operator implements **27 Kubernetes controllers** that watch Custom Re
 
 **controllers/wazuhcluster_controller.go** - `WazuhClusterReconciler`
 
-The main orchestrating controller that manages the complete Wazuh cluster lifecycle.
+The main controller of a Wazuh 4.x cluster. It manages the whole cluster lifecycle.
 
 **Responsibilities**:
 
@@ -22,28 +22,32 @@ The main orchestrating controller that manages the complete Wazuh cluster lifecy
 
 **Reconciliation Flow**:
 
-1. Fetch WazuhCluster CR
+1. Fetch the WazuhCluster CR
 2. Handle deletion with finalizers
-3. Validate cluster spec
+3. Migrate the indexer topology if needed (simple mode ↔ nodePools)
 4. Reconcile certificates (CertificateReconciler)
-5. Reconcile manager master + workers (ClusterReconciler)
-6. Check worker scale-down drain (WorkerReconciler)
-7. Reconcile indexer (IndexerReconciler)
-8. Reconcile dashboard (DashboardReconciler)
-9. Reconcile monitoring (MonitoringReconciler)
-10. Update status conditions
-11. Requeue based on state (normal: 30s, rollout: 5s, drain: 10s)
+5. Check indexer scale-down drain, then reconcile the indexer (IndexerReconciler)
+6. Initialize OpenSearch security
+7. Check worker scale-down drain (WorkerReconciler), then reconcile manager master + workers (ClusterReconciler)
+8. Reconcile the log rotation and agent purge CronJobs
+9. Reconcile the dashboard (DashboardReconciler)
+10. Rotate Wazuh API and authd credentials
+11. Reconcile monitoring, Gateway API routes, Ingresses and NetworkPolicies
+12. Orchestrate quorum-safe rolling restarts
+13. Update status conditions
+14. Requeue based on state (normal: 30s, pending rollout: 5s, rolling restart or drain: 10s)
 
 **Helper Reconcilers**:
 
-- `ClusterReconciler`: Manager master + worker orchestration (ConfigMaps, Services, StatefulSets, spec hash change detection)
-- `CertificateReconciler`: TLS cert generation/renewal
+- `ClusterReconciler`: manager master + worker orchestration (ConfigMaps, Services, StatefulSets, spec hash change detection)
+- `CertificateReconciler`: TLS certificate generation and renewal
 - `IndexerReconciler`: OpenSearch indexer management
-- `DashboardReconciler`: Dashboard deployment
-- `WorkerReconciler`: Worker drain operations (CheckScaleDownDrain, EvaluateDrainFeasibility)
+- `DashboardReconciler`: dashboard deployment
+- `WorkerReconciler`: worker drain operations (CheckScaleDownDrain, EvaluateDrainFeasibility)
 - `MonitoringReconciler`: Prometheus integration
+- `GatewayReconciler`, `IngressReconciler`: exposure through Gateway API routes and Ingresses
 
-> **Note**: For WazuhCluster reconciliation, ClusterReconciler handles all manager/worker logic directly.
+> **Note**: ClusterReconciler handles all the manager and worker logic of a WazuhCluster.
 
 **RBAC Permissions**:
 
@@ -57,7 +61,7 @@ The main orchestrating controller that manages the complete Wazuh cluster lifecy
 
 ---
 
-## Wazuh Configuration Controllers (6)
+## Wazuh Configuration Controllers (9)
 
 ### WazuhRule Controller
 
@@ -79,7 +83,7 @@ Manages Wazuh detection rules declaratively.
 - `master`: Master only
 - `workers`: Workers only
 
-**Priority**: Higher priority rules are applied later (overlay pattern)
+**Priority**: the operator applies higher-priority rules later (overlay pattern)
 
 ### WazuhDecoder Controller
 
@@ -120,10 +124,10 @@ Manages Wazuh CDB lists (key/value lookup files) declaratively.
 **Reconciliation**:
 
 1. Validate list name and content source (exactly one of `entries` / `content` / `source`)
-2. Resolve content - render inline entries, or fetch the URL (with `refreshInterval`, `timeout`, auth headers, TLS options) and run the `format` converter (`cdb` / `iplist` / `keylist`) after `skipLines`
+2. Resolve the content: render inline entries, or fetch the URL (with `refreshInterval`, `timeout`, auth headers, TLS options) and run the `format` converter (`cdb` / `iplist` / `keylist`) after `skipLines`
 3. Create/update ConfigMap holding `/var/ossec/etc/lists/<listName>`
 4. Mount it read-only into `/var/ossec/etc/lists/` and auto-inject `<list>etc/lists/<listName></list>` into ossec.conf
-5. Adding or removing a list rolls the targeted manager pods; a content change of a list directly under `etc/lists` (ConfigMap or init-fetch delivery) is uploaded to the master through the Wazuh API and loaded with one ruleset reload (`PUT /cluster/analysisd/reload`, Wazuh 4.13+), without restarting the pods
+5. Adding or removing a list rolls the targeted manager pods. A content change of a list directly under `etc/lists` (ConfigMap or init-fetch delivery) does not restart the pods. The operator uploads it to the master through the Wazuh API and loads it with one ruleset reload (`PUT /cluster/analysisd/reload`, Wazuh 4.13+)
 
 **Targeting**: `all` / `master` / `workers`
 
@@ -193,6 +197,16 @@ Manages Wazuh agent groups declaratively.
 - ConfigMap mounting shared group files under `/var/ossec/etc/shared/<groupName>/`
 - `agent.conf` (XML agent configuration) and extra files (e.g. `ar.conf`, `rootcheck.txt`)
 - Group lifecycle on the manager (create/update/delete)
+
+### WazuhAgentGroupAssignment Controller
+
+**controllers/wazuhagentgroupassignment_controller.go**
+
+Assigns agents to groups by name or OS through the Wazuh API. An admission webhook validates the spec.
+
+**Reconciles**:
+
+- Agent-to-group assignments, re-checked every `reconcileIntervalSeconds`
 
 ---
 
@@ -454,6 +468,64 @@ Manages OpenSearch authentication configuration (LDAP, OIDC, SAML).
 
 ---
 
+## OpenSearch Alerting and Dashboards Controllers (3)
+
+### OpenSearchMonitor and OpenSearchNotificationChannel Controllers
+
+**controllers/opensearchalerting_controller.go**
+
+**Reconciles**:
+
+- Alerting monitors through the OpenSearch Alerting API
+- Notification channels through the OpenSearch Notifications API
+
+### OpenSearchDashboardObject Controller
+
+**controllers/opensearchdashboardobject_controller.go**
+
+**Reconciles**:
+
+- Saved objects imported from an NDJSON export into a Dashboards tenant
+- Periodic re-import (`resyncInterval`) and pruning of removed objects
+
+---
+
+## Wazuh 5 Controllers (6, alpha)
+
+These controllers serve the `v1alpha1` kinds. Their logic lives in `internal/wazuh5/`.
+
+### WazuhClusterV5 Controller
+
+**controllers/wazuhclusterv5_controller.go**
+
+Deploys Wazuh 5 clusters (indexer, manager, dashboard). It requeues every 20s while the cluster progresses and every 5 minutes once it is ready.
+
+### WazuhEnrollmentToken Controller
+
+**controllers/wazuhenrollmenttoken_controller.go**
+
+Keeps a Wazuh 5 agent enrollment token in a Secret.
+
+### WazuhBackupV5 and WazuhRestoreV5 Controllers
+
+**controllers/wazuhbackupv5_controller.go**, **controllers/wazuhrestorev5_controller.go**
+
+Back up Wazuh 5 managers with Jobs. A restore stops the master, runs the restore Job on the master volume, then starts the master again.
+
+### WazuhContentV5 Controller
+
+**controllers/wazuhcontentv5_controller.go**
+
+Writes the `WazuhIntegrationV5`, `WazuhKVDB`, `WazuhDecoderV5` and `WazuhRuleV5` objects of a cluster to the Content Manager of its indexer. It handles one cluster per request, in dependency order, then promotes the content to the custom space.
+
+### WazuhMigration Controller
+
+**controllers/wazuhmigration_controller.go**
+
+Moves the agent identities of a Wazuh 4.14 cluster to a Wazuh 5 cluster. It stops the 4.14 managers, exports from the 4.14 master volume, imports into the Wazuh 5 master, restarts it, then checks the result.
+
+---
+
 ## Reconciliation Patterns
 
 ### Standard Reconciliation Loop
@@ -493,7 +565,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 ### Status Update Pattern
 
-All controllers update status conditions following Kubernetes conventions:
+All controllers update their status conditions following Kubernetes conventions:
 
 ```go
 condition := metav1.Condition{
@@ -508,7 +580,7 @@ condition := metav1.Condition{
 
 ### Finalizer Pattern
 
-All controllers use finalizers to ensure clean deletion:
+Controllers use finalizers to clean up on deletion:
 
 ```go
 if resource.DeletionTimestamp != nil {
@@ -528,19 +600,19 @@ if resource.DeletionTimestamp != nil {
 
 ## Common Requeue Intervals
 
-- **Normal reconciliation**: 30 seconds
+- **Normal reconciliation**: 30 seconds (WazuhCluster)
 - **Rollout in progress**: 5 seconds
-- **Drain in progress**: 10 seconds
-- **Certificate test mode**: 5 seconds
+- **Drain or rolling restart in progress**: 10 seconds
+- **WazuhClusterV5**: 20 seconds while progressing, 5 minutes once ready
 - **Error/retry**: Exponential backoff (controller-runtime default)
 
 ## Metrics
 
-All controllers export Prometheus metrics via `internal/metrics/`:
+Controllers export Prometheus metrics through `internal/metrics/`, among them:
 
-- `wazuh_reconcile_total`: Total reconciliation count
-- `wazuh_reconcile_errors_total`: Error count
-- `wazuh_reconcile_duration_seconds`: Reconciliation duration
+- `wazuh_operator_reconciler_reconciliations_total`: total reconciliation count
+- `wazuh_operator_reconciler_errors_total`: error count
+- `wazuh_operator_reconciler_reconciliation_duration_seconds`: reconciliation duration
 
 ## RBAC Requirements
 
@@ -551,4 +623,4 @@ Controllers require RBAC permissions for:
 - Finalizers (update)
 - Managed Kubernetes resources (StatefulSets, Services, ConfigMaps, Secrets, etc.)
 
-RBAC markers are defined via `+kubebuilder:rbac` comments in controller files.
+The `+kubebuilder:rbac` comments in the controller files define the RBAC markers. `make manifests` generates `config/rbac/role.yaml` from them.

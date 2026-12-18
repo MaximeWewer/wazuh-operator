@@ -198,7 +198,8 @@ spec:
   # TLS with hot reload so cert renewal needs no pod restart (Wazuh >= 4.9.0)
   tls:
     enabled: true
-    hotReload: true
+    hotReload:
+      enabled: true
     certConfig:
       organization: "Company Inc."
       country: "US"

@@ -37,7 +37,7 @@ For even shorter testing periods, you can use a minimal cluster with the operato
 ```bash
 # Deploy operator
 helm template wazuh-operator charts/wazuh-operator \
-  --namespace wazuh-operator | kubectl apply -f -
+  --namespace wazuh-operator | kubectl apply --server-side -f -
 ```
 
 ### Test Cluster Deployment

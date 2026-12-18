@@ -2,7 +2,10 @@
 
 ## Overview
 
-The Wazuh Operator defines 29 Custom Resource Definitions (CRDs) organized into 8 logical categories. All CRDs use API group `resources.wazuh.com` with version `v1` (the storage and served version).
+The Wazuh Operator defines 40 Custom Resource Definitions (CRDs) in 10 categories. All CRDs use the API group `resources.wazuh.com`:
+
+- 31 kinds in `v1`, for Wazuh 4.x and shared resources (categories 1 to 9)
+- 9 kinds in `v1alpha1`, for Wazuh 5.0 (category 10, alpha)
 
 ## CRD Categories
 
@@ -21,11 +24,11 @@ These CRDs define the main Wazuh cluster components.
   - `tls`: TLS/certificate configuration
   - `monitoring`: Prometheus monitoring integration
   - `drain`: Safe scale-down strategy configuration
-- **Short Name**: `wc`
+- **Short Names**: `wc`, `wc4`
 
-### 2. Wazuh Configuration CRDs (8)
+### 2. Wazuh Configuration CRDs (9)
 
-These CRDs manage Wazuh-specific configuration and operational concerns.
+These CRDs manage Wazuh configuration and operations.
 
 #### WazuhRule
 
@@ -46,7 +49,7 @@ These CRDs manage Wazuh-specific configuration and operational concerns.
   - `decoderName`: Decoder identifier
   - `targetNodes`: Deploy to "all", "master", or "workers"
   - `decoders`: XML decoder definitions
-- **Short Name**: `wdec`
+- **Short Name**: `wdecoder`
 
 #### WazuhCDBList
 
@@ -55,7 +58,7 @@ These CRDs manage Wazuh-specific configuration and operational concerns.
   - `clusterRefs`: Target WazuhClusters (cross-namespace)
   - `listName`: List filename (no extension) under `/var/ossec/etc/lists/`
   - `entries` / `content` / `source`: mutually-exclusive content sources (inline pairs, raw text, or a fetched URL)
-  - `format`: raw-content converter - `cdb`, `iplist`, or `keylist`
+  - `format`: raw-content converter (`cdb`, `iplist`, or `keylist`)
   - `skipLines`: drop N header lines before conversion
   - `targetNodes`: Deploy to "all", "master", or "workers"
 - **Behavior**: Writes `/var/ossec/etc/lists/<listName>` and auto-injects `<list>etc/lists/<listName></list>` into ossec.conf
@@ -122,6 +125,17 @@ These CRDs manage Wazuh-specific configuration and operational concerns.
   - `agentConf`: XML agent configuration content
   - `files`: Map of extra files (e.g. `ar.conf`, `rootcheck.txt`) to place in `/var/ossec/etc/shared/<groupName>/` via ConfigMap
 - **Short Name**: `wagentgroup`
+
+#### WazuhAgentGroupAssignment
+
+- **Purpose**: Assign agents to groups by name or OS, authoritatively
+- **Key Fields**:
+  - `clusterRefs`: Target WazuhClusters
+  - `groups`: Agent groups to assign
+  - `selector`: Agent selection (names, OS filters, exclusions)
+  - `reconcileIntervalSeconds`: Period of the re-check
+- **Validation**: admission webhook
+- **Short Name**: `waga`
 
 ### 3. Wazuh Backup/Restore CRDs (2)
 
@@ -320,9 +334,30 @@ These CRDs handle OpenSearch snapshot-based backup and restore.
   - `snapshot`: Snapshot name
   - `indices`: Indices to restore
   - `renamePattern`/`renameReplacement`: Rename restored indices
-- **Short Name**: `osrest`
+- **Short Name**: `osrestore`
 
-### 8. OpenSearch Dashboards CRDs (1)
+### 8. OpenSearch Alerting CRDs (2)
+
+#### OpenSearchMonitor
+
+- **Purpose**: Manage OpenSearch Alerting monitors
+- **Key Fields**:
+  - `clusterRefs`: Target clusters
+  - `monitorName`: Monitor name
+  - `monitor`: Monitor definition
+- **Short Name**: `osmonitor`
+
+#### OpenSearchNotificationChannel
+
+- **Purpose**: Manage OpenSearch Notifications channels used by monitors
+- **Key Fields**:
+  - `clusterRefs`: Target clusters
+  - `channelID`, `displayName`, `description`, `enabled`: channel identity
+  - `type`, `config`: channel type and settings
+  - `urlSecretRef`: Secret holding the webhook URL
+- **Short Name**: `oschannel`
+
+### 9. OpenSearch Dashboards CRDs (1)
 
 #### OpenSearchDashboardObject
 
@@ -335,6 +370,41 @@ These CRDs handle OpenSearch snapshot-based backup and restore.
   - `prune`: Delete objects removed from the export (default `true`)
 - **Status**: managed `objects`, `objectCount`, `tenant`, per-cluster `clusterStatuses`
 - **Short Name**: `osdashobj`
+
+### 10. Wazuh 5 CRDs (9, `v1alpha1`, alpha)
+
+These CRDs deploy and operate Wazuh 5.0 clusters. Wazuh 4.x kinds do not apply to a `WazuhClusterV5`.
+
+#### WazuhClusterV5
+
+- **Purpose**: Deploy a Wazuh 5.0 cluster (indexer, manager, dashboard)
+- **Key Fields**: `version`, `indexer`, `manager` (master, workers, agent purge, autoscaling), `dashboard`, `credentialsSecretName`, `monitoring`
+- **Versions**: from `pkg/versions/wazuh5.go` (5.0.0); no fallback to a neighboring release
+- **Short Name**: `wc5`
+
+#### WazuhEnrollmentToken
+
+- **Purpose**: Issue an agent enrollment token
+- **Key Fields**: `clusterRef`, `address`, `ttl`, `maxUses`, `secretName`
+- **Short Name**: `wet`
+
+#### WazuhBackupV5 / WazuhRestoreV5
+
+- **Purpose**: Back up and restore a Wazuh 5 cluster
+- **Key Fields**: `clusterRef`, `components`, `schedule`, `retention`, `storage` (backup); `source`, `preRestoreBackup` (restore)
+- **Short Names**: `wbk5`, `wrs5`
+
+#### WazuhIntegrationV5 / WazuhDecoderV5 / WazuhRuleV5 / WazuhKVDB
+
+- **Purpose**: Custom detection content stored in the indexer's Content Manager
+- **Key Fields**: `clusterRef`, `title`, `category` (integration); `integrationRef` plus `decoder`, `rule` or `content`
+- **Short Names**: `wint5`, `wdec5`, `wrule5`, `wkvdb`
+
+#### WazuhMigration
+
+- **Purpose**: Migrate agents from a Wazuh 4.14 cluster to a Wazuh 5.0 cluster
+- **Key Fields**: `source`, `target`, `withRBAC`, `withPassword`, `dryRun`, `script`
+- **Short Name**: `wmig`
 
 ## Common Type Patterns
 
@@ -355,7 +425,7 @@ These CRDs handle OpenSearch snapshot-based backup and restore.
 
 ### Status Patterns
 
-All CRDs follow a consistent status pattern:
+All CRDs follow the same status pattern:
 
 ```go
 type Status struct {
@@ -416,12 +486,12 @@ WazuhCluster (1) <──── (0..N) WazuhRestore ─> S3/MinIO (tar archives)
 ## API Group and Versioning
 
 - **API Group**: `resources.wazuh.com`
-- **Storage Version**: `v1` (stable storage version)
-- **Served Versions**: `v1` (primary), `v1` (backward compatibility)
+- **`v1`**: storage and served version of the Wazuh 4.x and shared kinds
+- **`v1alpha1`**: storage and served version of the Wazuh 5 kinds (alpha)
 
 ## Storage Locations
 
-- **CRD Manifests**: `config/crd/` (generated by controller-gen)
+- **CRD Manifests**: `config/crd/bases/` (generated by controller-gen)
 - **Sample Resources**: `docs/usage/examples/` (curated example CRs)
-- **Type Definitions**: `api/v1/*_types.go`
-- **Generated Code**: `api/v1/zz_generated.deepcopy.go`
+- **Type Definitions**: `api/v1/*_types.go`, `api/v1alpha1/*_types.go`
+- **Generated Code**: `api/v1/zz_generated.deepcopy.go`, `api/v1alpha1/zz_generated.deepcopy.go`

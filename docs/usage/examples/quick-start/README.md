@@ -1,6 +1,6 @@
 # Quick Start Examples
 
-Minimal, step-by-step deployment to try the operator on a test cluster.
+A minimal, step-by-step deployment to try the operator on a test cluster.
 
 | File | Description |
 | ---- | ----------- |

@@ -2,7 +2,11 @@
 
 Ready-to-use manifests, organized by CRD group. Each subdirectory has its own
 `README.md`. Start with **quick-start**, then move to **production** and the
-group-specific examples as needed.
+group-specific examples you need.
+
+These examples target Wazuh 4.x (`resources.wazuh.com/v1`). For Wazuh 5.0
+(alpha, `resources.wazuh.com/v1alpha1`), see the
+[Wazuh 5 guide](../getting-started/wazuh5.md).
 
 ## Directory Structure
 
@@ -27,7 +31,9 @@ examples/
 
 ## CRD Coverage
 
-Every CRD has at least one example. Find the example for a given CRD here:
+Find the example for a given CRD here. `OpenSearchMonitor`,
+`OpenSearchNotificationChannel` and the Wazuh 5 kinds have no example in this
+directory; see the [CRD Reference](../CRD-REFERENCE.md).
 
 | CRD | Example(s) |
 | --- | ---------- |
@@ -72,14 +78,14 @@ cat quick-start/02-verify-deployment.md
 ## Production
 
 ```bash
-# Edit secrets (change all default passwords!) then apply
+# Edit the secrets (change every default password), then apply
 kubectl apply -f production/secrets-inline.yaml
 kubectl apply -f production/wazuhcluster-production.yaml
 ```
 
 ## GitOps
 
-Deploy the operator and clusters with ArgoCD or Flux - see
+To deploy the operator and clusters with ArgoCD or Flux, see
 [gitops/argocd/README.md](gitops/argocd/README.md) and
 [gitops/flux/README.md](gitops/flux/README.md).
 

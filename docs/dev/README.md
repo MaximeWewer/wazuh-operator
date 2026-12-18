@@ -1,25 +1,26 @@
 # Developer Documentation
 
-Documentation for developers working on the Wazuh Operator.
+Documentation for developers who work on the Wazuh Operator. The operator manages Wazuh 4.x clusters (`resources.wazuh.com/v1`) and, in alpha, Wazuh 5.0 clusters (`resources.wazuh.com/v1alpha1`).
 
 ## Contents
 
 ### Architecture
 
-- [Operator Design](architecture/operator-design.md) - Overall operator architecture
-- [Reconciliation Flow](architecture/reconciliation-flow.md) - How reconciliation works
-- [Certificate Reconciliation](architecture/certificate-reconciliation.md) - TLS certificate internals
-- [Wazuh 5 Support Plan](architecture/wazuh-v5-plan.md) - Decisions, open points and progress
+- [Operator Design](architecture/operator-design.md): overall operator architecture
+- [Reconciliation Flow](architecture/reconciliation-flow.md): how reconciliation works
+- [Certificate Reconciliation](architecture/certificate-reconciliation.md): TLS certificate internals
+- [Wazuh 5 Support Plan](architecture/wazuh-v5-plan.md): decisions, open points and progress
 
 ### Testing
 
-- [Testing Guide](testing/testing-guide.md) - How to run and write tests
-- [Certificate Renewal Scenarios](testing/certificate-renewal-scenarios.md) - Certificate testing
+- [Testing Guide](testing/testing-guide.md): how to run and write tests
+- [Wazuh 5 End-to-End Tests](e2e-wazuh5.md): the Wazuh 5 e2e suite on minikube or kind
+- [Certificate Renewal Scenarios](testing/certificate-renewal-scenarios.md): certificate testing
 
 ### Contributing
 
-- [Contributing Guide](contributing/CONTRIBUTING.md) - How to contribute
-- [Code Style](contributing/code-style.md) - Code conventions
+- [Contributing Guide](contributing/CONTRIBUTING.md): how to contribute
+- [Code Style](contributing/code-style.md): code conventions
 
 ## Quick Start
 
@@ -44,10 +45,10 @@ make docker-build IMG=wazuh-operator:dev
 
 ## Key Design Principles
 
-1. **Config vs Builder Separation**: Domain logic (config generation) is separate from infrastructure (K8s resource creation)
-2. **Declarative Management**: All configuration via CRDs
-3. **Idempotent Reconciliation**: Same input always produces same output
-4. **Status Reporting**: Rich status information for debugging
+1. **Config vs Builder Separation**: domain logic (config generation) stays separate from infrastructure (K8s resource creation).
+2. **Declarative Management**: you configure everything through CRDs.
+3. **Idempotent Reconciliation**: the same input always produces the same output.
+4. **Status Reporting**: each resource reports detailed status to help debugging.
 
 ## Related Resources
 

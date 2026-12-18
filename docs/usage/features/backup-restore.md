@@ -1,6 +1,6 @@
-# Backup & Restore
+# Backup and Restore
 
-The Wazuh Operator provides comprehensive backup and restore capabilities for both OpenSearch indices and Wazuh Manager data.
+The Wazuh Operator backs up and restores two kinds of data: OpenSearch indices and Wazuh manager files.
 
 ## Overview
 
@@ -9,15 +9,19 @@ The Wazuh Operator provides comprehensive backup and restore capabilities for bo
 | **OpenSearch**    | Native Snapshot API     | OpenSearchSnapshotRepository, OpenSearchSnapshot, OpenSearchSnapshotPolicy, OpenSearchRestore | S3, MinIO, GCS, Azure, HDFS, NFS    |
 | **Wazuh Manager** | File-based tar archives | WazuhBackup, WazuhRestore                                                                     | S3, MinIO, GCS, Azure, HDFS         |
 
+### Wazuh 5
+
+`WazuhBackup` and `WazuhRestore` work with `WazuhCluster` (Wazuh 4.x) only. For a `WazuhClusterV5`, back up and restore the manager with `WazuhBackupV5` and `WazuhRestoreV5`; see [WazuhBackupV5 and WazuhRestoreV5](../CRD-REFERENCE.md#wazuhbackupv5-and-wazuhrestorev5). Indexer data still uses OpenSearch snapshots: the OpenSearch snapshot CRDs accept `kind: WazuhClusterV5` in `clusterRefs` (see [Cluster references](../CRD-REFERENCE.md#cluster-references)).
+
 ## OpenSearch Backups
 
-OpenSearch backups use the native [Snapshot API](https://opensearch.org/docs/latest/tuning-your-cluster/availability-and-recovery/snapshots/index/) to create consistent point-in-time copies of indices.
+OpenSearch backups use the native [Snapshot API](https://opensearch.org/docs/latest/tuning-your-cluster/availability-and-recovery/snapshots/index/), which takes consistent point-in-time copies of indices.
 
 ### Prerequisites
 
 #### 1. Install repository plugins
 
-The operator can automatically install OpenSearch repository plugins and configure the keystore. Add `repositoryPlugins` to your WazuhCluster spec:
+The operator can install the OpenSearch repository plugins and configure the keystore. Add `repositoryPlugins` to your `WazuhCluster` spec:
 
 ```yaml
 spec:
@@ -29,18 +33,13 @@ spec:
           name: s3-credentials
 ```
 
-This creates two init containers on every indexer pod:
-
-1. **install-repository-plugins** - Installs the plugin and persists it to the data PVC
-2. **setup-keystore** - Creates the OpenSearch keystore with credentials from the referenced Secret
-
-No `allow_insecure_settings` or manual init containers needed. See [Repository Plugins & Keystore](repository-plugins.md) for full details.
+The operator then adds two init containers to every indexer pod: one installs the plugin on the data PVC, the other builds the keystore from the referenced Secret. You need neither `allow_insecure_settings` nor your own init containers. See [Repository Plugins and Keystore](repository-plugins.md) for details.
 
 **Supported plugins:** `repository-s3`, `repository-gcs`, `repository-azure`, `repository-hdfs`
 
 #### 2. Configure credentials
 
-Create a Secret with your storage credentials:
+Create a Secret with your storage credentials. The manager backups (`WazuhBackup`, `WazuhRestore`) use the same Secret formats.
 
 **S3/MinIO:**
 
@@ -68,19 +67,25 @@ kubectl create secret generic azure-credentials \
   --from-literal=key=base64storageaccountkey==
 ```
 
-**GCS Workload Identity / HDFS:** No credentials Secret required.
+**GCS Workload Identity / HDFS:** no credentials Secret required.
+
+In production, prefer workload identities to static keys:
+
+- **AWS:** use IRSA (IAM Roles for Service Accounts).
+- **GCS:** use Workload Identity. Omit `credentialsSecret` and the GCS SDK finds the credentials.
+- **Azure:** use Azure AD Workload Identity where available.
 
 #### 3. MinIO-specific configuration
 
-When using MinIO instead of AWS S3, the following settings are required in the SnapshotRepository:
+With MinIO instead of AWS S3, set these fields in the `OpenSearchSnapshotRepository`:
 
-- `pathStyleAccess: true` - MinIO uses path-style URLs instead of virtual-hosted-style
-- `endpoint: http://minio.namespace.svc.cluster.local:9000` - Your MinIO service endpoint
-- `region: us-east-1` - Required for the OpenSearch repository-s3 plugin (the AWS SDK needs a region even for MinIO)
+- `pathStyleAccess: true`: MinIO uses path-style URLs, not virtual-hosted-style ones.
+- `endpoint: http://minio.namespace.svc.cluster.local:9000`: your MinIO service endpoint.
+- `region: us-east-1`: the repository-s3 plugin needs a region, even for MinIO, because the AWS SDK requires one.
 
 ### Step 1: Create a Snapshot Repository
 
-A repository defines where snapshots are stored. You must create a repository before taking snapshots.
+A repository defines where snapshots are stored. Create it before you take any snapshot.
 
 **MinIO Example:**
 
@@ -108,7 +113,7 @@ spec:
   verify: true # Verify repository after creation
 ```
 
-**AWS S3 Example (keystore-based - recommended):**
+**AWS S3 Example (keystore, recommended):**
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -204,7 +209,7 @@ spec:
 
 #### Manual Snapshots (OpenSearchSnapshot)
 
-Trigger snapshots on-demand before maintenance, upgrades, or as ad-hoc backups:
+Take a snapshot on demand, for example before maintenance or an upgrade:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -226,7 +231,7 @@ spec:
   waitForCompletion: true
 ```
 
-The snapshot name is auto-generated with a timestamp: `pre-upgrade-20250105-143022`
+The operator appends a timestamp to the snapshot name, for example `pre-upgrade-20250105-143022`.
 
 Check snapshot status:
 
@@ -240,7 +245,7 @@ kubectl get opensearchsnapshot pre-upgrade -o yaml
 
 #### Scheduled Snapshots (OpenSearchSnapshotPolicy)
 
-For automated backups, use OpenSearchSnapshotPolicy with cron schedules:
+For automated backups, create an `OpenSearchSnapshotPolicy` with cron schedules:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -254,6 +259,7 @@ spec:
       namespace: wazuh
   repository:
     name: minio-backups
+    type: s3
   description: "Daily automated snapshots"
   snapshotConfig:
     indices:
@@ -275,7 +281,7 @@ spec:
 
 ### Step 3: Restore from Snapshots
 
-Use OpenSearchRestore to restore indices from a snapshot:
+To restore indices from a snapshot, create an `OpenSearchRestore`:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -304,29 +310,27 @@ spec:
 
 **Important Notes:**
 
-- You cannot restore to indices that already exist
-- Use `renamePattern`/`renameReplacement` to prefix restored indices
-- Or delete existing indices before restore
-- After restore, increase replicas: `PUT /restored-wazuh-alerts-*/_settings {"index.number_of_replicas": 1}`
+- You cannot restore into an index that already exists. Either prefix the restored indices with `renamePattern`/`renameReplacement`, or delete the existing indices first.
+- After the restore, raise the replica count again: `PUT /restored-wazuh-alerts-*/_settings {"index.number_of_replicas": 1}`
 
 ## Wazuh Manager Backups
 
-Wazuh Manager backups create tar archives of critical data including agent keys, FIM databases, and configuration files.
+Wazuh manager backups are tar archives of the manager's critical files, such as agent keys and the FIM and agent databases.
 
 ### What Gets Backed Up
 
-| Component       | Path                         | Description                        |
-| --------------- | ---------------------------- | ---------------------------------- |
-| `agentKeys`     | `/var/ossec/etc/client.keys` | Agent registration keys (critical) |
-| `fimDatabase`   | `/var/ossec/queue/fim/`      | File Integrity Monitoring database |
-| `agentDatabase` | `/var/ossec/queue/db/`       | Agent state databases              |
-| `integrations`  | `/var/ossec/integrations/`   | Integration scripts                |
-| `alertLogs`     | `/var/ossec/logs/alerts/`    | Alert log files                    |
-| `customPaths`   | User-defined                 | Additional paths                   |
+| Component       | Default | Path                         | Description                        |
+| --------------- | ------- | ---------------------------- | ---------------------------------- |
+| `agentKeys`     | `true`  | `/var/ossec/etc/client.keys` | Agent registration keys (critical) |
+| `fimDatabase`   | `true`  | `/var/ossec/queue/fim/db/`   | File Integrity Monitoring database |
+| `agentDatabase` | `true`  | `/var/ossec/queue/db/`       | Agent state databases              |
+| `integrations`  | `false` | `/var/ossec/integrations/`   | Integration scripts                |
+| `alertLogs`     | `false` | `/var/ossec/logs/alerts/`    | Alert log files                    |
+| `customPaths`   | -       | User-defined                 | Additional paths                   |
 
 ### Scheduled Backups (WazuhBackup)
 
-Create a CronJob that backs up Wazuh Manager data on a schedule:
+With a `schedule`, the operator creates a CronJob that backs up the manager data:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -373,7 +377,7 @@ spec:
 
 ### One-Shot Backups
 
-For manual backups (without schedule), omit the `schedule` field:
+For a one-time backup, omit `schedule`. The operator runs a single Job:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -428,7 +432,7 @@ spec:
       accessKeyKey: credentials-file
 ```
 
-For GCS Workload Identity, omit `credentialsSecret`. The GCS SDK auto-discovers credentials from the pod's ServiceAccount.
+For GCS Workload Identity, omit `credentialsSecret`. The GCS SDK finds the credentials through the pod's ServiceAccount.
 
 ### Azure Backups
 
@@ -485,7 +489,7 @@ spec:
 
 ### Restore Wazuh Manager Data (WazuhRestore)
 
-Restore from an S3 backup archive:
+To restore from an archive in S3:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -522,7 +526,7 @@ spec:
   restoreTimeout: "30m"
 ```
 
-Or reference an existing WazuhBackup resource:
+Or reference an existing `WazuhBackup`:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -617,35 +621,6 @@ spec:
   restartAfterRestore: true
 ```
 
-## Credentials Setup
-
-Create secrets for storage access:
-
-```bash
-# S3/MinIO credentials
-kubectl create secret generic s3-credentials \
-  --namespace wazuh \
-  --from-literal=access-key=YOURACCESSKEY \
-  --from-literal=secret-key=YOURSECRETKEY
-
-# GCS credentials (service account JSON)
-kubectl create secret generic gcs-credentials \
-  --namespace wazuh \
-  --from-file=credentials-file=service-account.json
-
-# Azure credentials
-kubectl create secret generic azure-credentials \
-  --namespace wazuh \
-  --from-literal=account=mystorageaccount \
-  --from-literal=key=base64storageaccountkey==
-```
-
-**Production Recommendations:**
-
-- **AWS:** Use IRSA (IAM Roles for Service Accounts) instead of static credentials
-- **GCS:** Use Workload Identity - omit `credentialsSecret` and the GCS SDK auto-discovers credentials
-- **Azure:** Use Azure AD Workload Identity where available
-
 ## Monitoring Backup Status
 
 ### OpenSearch Snapshots
@@ -653,18 +628,18 @@ kubectl create secret generic azure-credentials \
 ```bash
 # Check repository status
 kubectl get opensearchsnapshotrepository -n wazuh
-# NAME            PHASE   MESSAGE
-# minio-backups   Ready   Repository verified
+# NAME            TYPE   BUCKET          PHASE   VERIFIED   SNAPSHOTS   AGE
+# minio-backups   s3     wazuh-backups   Ready   true       12          5d
 
 # Check snapshot status
 kubectl get opensearchsnapshot -n wazuh
-# NAME          PHASE       SNAPSHOT-NAME                 MESSAGE
-# pre-upgrade   Completed   pre-upgrade-20250105-143022   Snapshot completed
+# NAME          REPOSITORY      PHASE       STATE     SIZE    DURATION   AGE
+# pre-upgrade   minio-backups   Completed   SUCCESS   1.2gb   45s        1h
 
 # Check policy status
 kubectl get opensearchsnapshotpolicy -n wazuh
-# NAME              PHASE   LAST-EXECUTION
-# daily-snapshots   Ready   2025-01-05T02:00:00Z
+# NAME              REPOSITORY      PHASE   SNAPSHOTS   AGE
+# daily-snapshots   minio-backups   Ready   12          5d
 ```
 
 ### Wazuh Backups
@@ -672,13 +647,13 @@ kubectl get opensearchsnapshotpolicy -n wazuh
 ```bash
 # Check backup status
 kubectl get wazuhbackup -n wazuh
-# NAME           PHASE       LAST-BACKUP              MESSAGE
-# daily-backup   Completed   2025-01-05T02:00:15Z     Backup completed successfully
+# NAME           CLUSTER         SCHEDULE    PHASE    LAST BACKUP   AGE
+# daily-backup   wazuh-cluster   0 2 * * *   Active   8h            5d
 
 # Check restore status
 kubectl get wazuhrestore -n wazuh
-# NAME                  PHASE       DURATION   MESSAGE
-# restore-from-backup   Completed   2m15s      Restore completed successfully
+# NAME                  CLUSTER         PHASE       DURATION   AGE
+# restore-from-backup   wazuh-cluster   Completed   2m15s      1h
 
 # View backup Job logs
 kubectl logs -n wazuh job/daily-backup-20250105-020000
@@ -688,36 +663,37 @@ kubectl logs -n wazuh job/daily-backup-20250105-020000
 
 ### Backup Strategy
 
-1. **OpenSearch Indices:**
+1. **OpenSearch indices:**
 
-   - Use scheduled policies for daily automated snapshots
-   - Trigger manual snapshots before upgrades
-   - Keep 30 days of snapshots with 7 minimum retention
+   - Take daily snapshots with a snapshot policy.
+   - Take a manual snapshot before each upgrade.
+   - Keep 30 days of snapshots, and at least 7.
 
-2. **Wazuh Manager:**
+2. **Wazuh manager:**
 
-   - Always backup `agentKeys` - critical for agent reconnection
-   - Use scheduled backups for ongoing protection
-   - Create one-shot backups before migrations
+   - Always back up `agentKeys`. Without them, agents cannot reconnect.
+   - Run scheduled backups.
+   - Take a one-shot backup before each migration.
 
 3. **Storage:**
-   - Use separate buckets or prefixes per environment
-   - Enable server-side encryption for sensitive data
-   - Consider lifecycle policies for cost optimization (S3, GCS, Azure)
-   - Use `repositoryPlugins` + `useKeystore: true` for secure credential management
-   - GCS Workload Identity and Azure AD Workload Identity avoid static credentials entirely
+
+   - Use separate buckets or prefixes per environment.
+   - Enable server-side encryption for sensitive data.
+   - Set bucket lifecycle policies to control cost (S3, GCS, Azure).
+   - Manage credentials with `repositoryPlugins` and `useKeystore: true`.
+   - Use GCS Workload Identity or Azure AD Workload Identity to avoid static credentials.
 
 ### Restore Testing
 
-1. Test restores regularly to verify backup integrity
-2. Use `renamePattern` to restore to test indices without affecting production
-3. Document and practice the restore procedure
+1. Test restores regularly to check that your backups are usable.
+2. Restore into test indices with `renamePattern`, so production stays untouched.
+3. Document the restore procedure and rehearse it.
 
 ### Disaster Recovery
 
-1. Store snapshots in a different region/zone than production
-2. Keep a copy of credentials in a secure location
-3. Maintain documentation of all backup configurations
+1. Store snapshots in a different region or zone than production.
+2. Keep a copy of the credentials in a secure location.
+3. Keep your backup configurations documented.
 
 ## Troubleshooting
 
@@ -727,12 +703,12 @@ kubectl logs -n wazuh job/daily-backup-20250105-020000
 kubectl describe opensearchsnapshotrepository minio-backups -n wazuh
 ```
 
-Common issues:
+Common causes:
 
-- Plugin not installed (check init container logs)
-- Incorrect credentials
-- Network connectivity to S3/MinIO
-- Bucket doesn't exist or wrong permissions
+- The plugin is not installed (check the init container logs).
+- The credentials are wrong.
+- The indexer cannot reach S3/MinIO.
+- The bucket does not exist, or the credentials lack permissions on it.
 
 ### Snapshot Failed
 
@@ -754,13 +730,13 @@ kubectl logs -n wazuh -l job-name=daily-backup-xxxxx
 
 ### Restore Issues
 
-- **Index already exists:** Use `renamePattern` or delete existing indices first
-- **Shard allocation failed:** Check cluster health and disk space
-- **Permission denied:** Verify ServiceAccount RBAC permissions
+- **Index already exists:** use `renamePattern`, or delete the existing indices first.
+- **Shard allocation failed:** check the cluster health and disk space.
+- **Permission denied:** check the ServiceAccount RBAC permissions.
 
 ## Related Documentation
 
-- [Repository Plugins & Keystore](repository-plugins.md) - Automatic plugin installation and secure credentials
-- [Advanced Indexer Topology](advanced-indexer-topology.md) - NodePools and dedicated roles
-- [Drain Strategy](drain-strategy.md) - Safe scale-down operations
-- [Volume Expansion](volume-expansion.md) - Storage management
+- [Repository Plugins and Keystore](repository-plugins.md): plugin installation and keystore credentials
+- [Advanced Indexer Topology](advanced-indexer-topology.md): NodePools and dedicated roles
+- [Drain Strategy](drain-strategy.md): safe scale-down
+- [Volume Expansion](volume-expansion.md): storage management

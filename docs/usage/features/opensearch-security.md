@@ -1,6 +1,6 @@
 # OpenSearch Security CRDs
 
-This guide covers all OpenSearch Security CRDs for managing users, roles, and access control.
+This guide covers the OpenSearch Security CRDs. Use them to manage users, roles and access control as Kubernetes resources.
 
 [![Who sees what, declared](../../assets/videos/03-access-as-code.webp)](../../assets/videos/03-access-as-code.mp4)
 
@@ -8,7 +8,7 @@ This guide covers all OpenSearch Security CRDs for managing users, roles, and ac
 
 ## Overview
 
-The Wazuh Operator provides Kubernetes-native management of OpenSearch security through Custom Resource Definitions (CRDs):
+The operator manages OpenSearch security through these Custom Resource Definitions (CRDs):
 
 | CRD                     | Short Name | Purpose                         |
 | ----------------------- | ---------- | ------------------------------- |
@@ -18,18 +18,24 @@ The Wazuh Operator provides Kubernetes-native management of OpenSearch security 
 | `OpenSearchTenant`      | `ostenant` | Multi-tenancy isolation         |
 | `OpenSearchActionGroup` | `osag`     | Reusable permission groups      |
 
+Each CR targets one or more clusters through `spec.clusterRefs`, a list of `name` and `namespace` entries.
+
+### Wazuh 5
+
+These CRDs also work with Wazuh 5 clusters. Set `kind: WazuhClusterV5` in the `clusterRefs` entry; the default is `WazuhCluster`. See [Cluster references](../CRD-REFERENCE.md#cluster-references) and [WazuhClusterV5](../CRD-REFERENCE.md#wazuhclusterv5).
+
 ## The Admin User
 
 ### Default Behavior
 
-By default, the operator creates an `admin` user automatically when deploying a WazuhCluster. This user has full administrative privileges.
+When you deploy a `WazuhCluster`, the operator creates an `admin` user with full administrative privileges.
 
 **Default admin credentials:**
 
 - Username: `admin`
-- Password: **Auto-generated 24-character random password** stored in Secret `<cluster-name>-indexer-credentials`
+- Password: a **random 24-character password**, stored in the Secret `<cluster-name>-indexer-credentials`
 
-> **Security Note:** The operator never uses hardcoded default passwords. All passwords are cryptographically generated using `crypto/rand` for maximum security.
+> **Security Note:** The operator never uses hardcoded default passwords. It generates every password with `crypto/rand`.
 
 ```bash
 # Get admin password
@@ -45,7 +51,7 @@ For more details on credential management, see the [Credentials Management Guide
 
 ### Custom Admin User via CRD
 
-You can declare your own admin user using the `OpenSearchUser` CRD with `defaultAdmin: true`:
+To declare your own admin user, create an `OpenSearchUser` with `defaultAdmin: true`:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -72,12 +78,12 @@ spec:
 
 | Scenario                                 | Behavior                                                  |
 | ---------------------------------------- | --------------------------------------------------------- |
-| No `defaultAdmin: true` CRD              | Operator creates auto-generated `admin` user              |
+| No `defaultAdmin: true` CRD              | Operator creates the `admin` user with a random password  |
 | One CRD with `defaultAdmin: true`        | That user becomes the admin                               |
-| Multiple CRDs with `defaultAdmin: true`  | First by creation timestamp is used, others emit warnings |
+| Multiple CRDs with `defaultAdmin: true`  | Oldest one wins; the others emit warnings                 |
 | CRD named `admin` without `defaultAdmin` | Normal user, auto-admin still created                     |
 
-**Important:** The `admin` user is used by internal components (Dashboard, Filebeat) to authenticate with OpenSearch. If you override it, ensure the credentials are also updated in the relevant secrets.
+**Important:** Internal components (Dashboard, Filebeat) authenticate to OpenSearch as the `admin` user. If you override it, update the credentials in the matching Secrets too.
 
 ### Cluster Status
 
@@ -100,13 +106,13 @@ Output:
 
 ## OpenSearchUser
 
-Manage internal users in OpenSearch.
+Manages OpenSearch internal users.
 
 ### Spec Reference
 
 | Field             | Type     | Required | Description                         |
 | ----------------- | -------- | -------- | ----------------------------------- |
-| `clusterRef.name` | string   | Yes      | WazuhCluster name                   |
+| `clusterRefs`     | []object | Yes      | Target clusters (`name`, `namespace`, optional `kind`) |
 | `defaultAdmin`    | bool     | No       | Mark as default admin               |
 | `passwordSecret`  | object   | No       | Password from Secret                |
 | `hash`            | string   | No       | Pre-computed BCrypt hash            |
@@ -190,13 +196,13 @@ python3 -c "import bcrypt; print(bcrypt.hashpw(b'MyPassword', bcrypt.gensalt(12)
 
 ## OpenSearchRole
 
-Define custom security roles with granular permissions.
+Defines security roles with cluster, index and tenant permissions.
 
 ### Spec Reference
 
 | Field                | Type     | Required | Description               |
 | -------------------- | -------- | -------- | ------------------------- |
-| `clusterRef.name`    | string   | Yes      | WazuhCluster name         |
+| `clusterRefs`     | []object | Yes      | Target clusters (`name`, `namespace`, optional `kind`) |
 | `clusterPermissions` | []string | No       | Cluster-level permissions |
 | `indexPermissions`   | []object | No       | Index-level permissions   |
 | `tenantPermissions`  | []object | No       | Tenant-level permissions  |
@@ -318,37 +324,37 @@ spec:
 
 **Cluster-level:**
 
-- `cluster_all` - All cluster operations
-- `cluster_monitor` - Monitor cluster health
-- `cluster_composite_ops_ro` - Read-only composite operations
-- `manage_snapshots` - Manage snapshots
+- `cluster_all`: all cluster operations
+- `cluster_monitor`: monitor cluster health
+- `cluster_composite_ops_ro`: read-only composite operations
+- `manage_snapshots`: manage snapshots
 
 **Index-level:**
 
-- `read` - Read documents
-- `search` - Search documents
-- `write` - Write documents
-- `delete` - Delete documents
-- `crud` - Create, read, update, delete
-- `create_index` - Create indices
-- `manage` - Manage index settings
+- `read`: read documents
+- `search`: search documents
+- `write`: write documents
+- `delete`: delete documents
+- `crud`: create, read, update, delete
+- `create_index`: create indices
+- `manage`: manage index settings
 
 ## OpenSearchRoleMapping
 
-Map users, backend roles, or hosts to OpenSearch roles.
+Maps users, backend roles or hosts to an OpenSearch role.
 
 ### Spec Reference
 
 | Field             | Type     | Required | Description                     |
 | ----------------- | -------- | -------- | ------------------------------- |
-| `clusterRef.name` | string   | Yes      | WazuhCluster name               |
+| `clusterRefs`     | []object | Yes      | Target clusters (`name`, `namespace`, optional `kind`) |
 | `users`           | []string | No       | Internal users to map           |
 | `backendRoles`    | []string | No       | Backend roles to map (OR logic) |
 | `andBackendRoles` | []string | No       | Backend roles (AND logic)       |
 | `hosts`           | []string | No       | Host patterns to map            |
 | `description`     | string   | No       | Mapping description             |
 
-**Note:** The CR name is used as the role name in OpenSearch.
+**Note:** The CR name is the name of the OpenSearch role it maps.
 
 ### Examples
 
@@ -424,13 +430,13 @@ spec:
 
 ## OpenSearchTenant
 
-Create isolated spaces in OpenSearch Dashboards for multi-tenancy.
+Creates isolated tenants in OpenSearch Dashboards.
 
 ### Spec Reference
 
 | Field             | Type   | Required | Description        |
 | ----------------- | ------ | -------- | ------------------ |
-| `clusterRef.name` | string | Yes      | WazuhCluster name  |
+| `clusterRefs`     | []object | Yes      | Target clusters (`name`, `namespace`, optional `kind`) |
 | `description`     | string | No       | Tenant description |
 
 ### Example
@@ -484,13 +490,13 @@ spec:
 
 ## OpenSearchActionGroup
 
-Create reusable permission groups.
+Creates reusable permission groups.
 
 ### Spec Reference
 
 | Field             | Type     | Required | Description                  |
 | ----------------- | -------- | -------- | ---------------------------- |
-| `clusterRef.name` | string   | Yes      | WazuhCluster name            |
+| `clusterRefs`     | []object | Yes      | Target clusters (`name`, `namespace`, optional `kind`) |
 | `allowedActions`  | []string | Yes      | Actions or action groups     |
 | `type`            | string   | No       | `cluster`, `index`, or `all` |
 | `description`     | string   | No       | Group description            |
@@ -547,46 +553,34 @@ spec:
   description: "Full CRUD for Wazuh indices"
 ```
 
-## Status and Drift Detection
+## Status
 
-All OpenSearch CRDs support:
+Every OpenSearch security CR reports:
 
-- **Phase**: `Pending`, `Ready`, `Failed`, `Conflict`
-- **Drift Detection**: Detects manual changes in OpenSearch
-- **Conflict Detection**: Detects multiple CRDs targeting same resource
-
-### Check Status
+- **Phase**: `Pending`, `Ready` or `Failed`. With several `clusterRefs`, `status.clusterStatuses[]` holds the phase per cluster.
+- **Spec changes**: `status.driftDetected` is `true` when the last reconcile applied a spec that differs from the one applied before, and `status.lastDriftTime` records when. Despite its name, this field does not compare the CR with what OpenSearch stores.
 
 ```bash
-# List all users
 kubectl get osuser -n wazuh
 
-# Example output:
-NAME            CLUSTER   PHASE   DRIFT   AGE
-admin           wazuh     Ready   false   2d
-readonly-user   wazuh     Ready   false   1d
-analyst         wazuh     Ready   true    5h  # Drift detected!
+# NAME            PHASE   DRIFT   AGE
+# admin           Ready   false   2d
+# analyst         Ready   true    5h    # spec changed at the last reconcile
 
-# Get details
 kubectl describe osuser analyst -n wazuh
 ```
 
-### Handle Drift
+### Changes made directly in OpenSearch
 
-When `driftDetected: true`:
-
-1. Someone modified the resource directly in OpenSearch
-2. The operator will reconcile to match the CRD spec
-3. To keep manual changes, update the CRD
+The operator writes the CR to OpenSearch at each reconcile, but it does not watch OpenSearch. A change made in the security plugin or the dashboard stays until the next reconcile of the CR: a change of the CR, a restart of the operator, or the periodic resync of controller-runtime (about every 10 hours). Make changes in the CR, not in OpenSearch.
 
 ## Events
 
-The operator emits Kubernetes events for OpenSearch security CRDs, visible via `kubectl describe`:
+The operator emits Kubernetes events for the OpenSearch security CRs. `kubectl describe` shows them:
 
 | Event Type | Reason           | Description                                  |
 | ---------- | ---------------- | -------------------------------------------- |
 | Normal     | `Synced`         | Resource successfully synchronized           |
-| Normal     | `Created`        | Resource created in OpenSearch               |
 | Normal     | `Deleted`        | Resource deleted from OpenSearch             |
 | Warning    | `SyncFailed`     | Failed to sync to OpenSearch                 |
 | Warning    | `ConnectionError`| Failed to connect to OpenSearch              |
@@ -605,7 +599,7 @@ kubectl get events -n wazuh --field-selector involvedObject.kind=OpenSearchUser
 
 ## Validation Constraints
 
-OpenSearch security CRDs enforce validation rules:
+The OpenSearch security CRDs enforce these validation rules:
 
 | CRD              | Field                        | Constraint                                 |
 | ---------------- | ---------------------------- | ------------------------------------------ |
@@ -619,5 +613,5 @@ OpenSearch security CRDs enforce validation rules:
 ## See Also
 
 - [OpenSearch Index Management](opensearch-indices.md)
-- [OpenSearch Security Examples](../examples/opensearch-security/) - incl. `OpenSearchAuthConfig`
+- [OpenSearch Security Examples](../examples/opensearch-security/), including `OpenSearchAuthConfig`
 - [CRD Reference](../CRD-REFERENCE.md)

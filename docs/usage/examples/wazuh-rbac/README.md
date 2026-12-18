@@ -1,7 +1,7 @@
 # Wazuh API RBAC Examples
 
-Manage Wazuh Manager API access with `WazuhRole`, `WazuhUser`, and external-IdP
-role mapping.
+Manage access to the Wazuh Manager API with `WazuhRole`, `WazuhUser` and
+external IdP role mapping.
 
 | File | Kind | Description |
 | ---- | ---- | ----------- |

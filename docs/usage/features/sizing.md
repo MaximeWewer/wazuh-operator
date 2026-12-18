@@ -1,20 +1,22 @@
 # Cluster Sizing Profiles
 
-This guide explains the predefined sizing profiles for Wazuh clusters.
+This guide describes the sizing profiles of the `wazuh-cluster` Helm chart.
 
 ## Overview
 
-The Wazuh Operator Helm chart provides predefined sizing profiles for quick deployment. These profiles configure:
+A sizing profile sets the replicas, resources and storage of each component in one value. The chart default is `M`. A profile configures:
 
-- **Indexer**: OpenSearch nodes for data storage and search
-- **Manager**: Wazuh Manager master and workers for agent management
-- **Dashboard**: Web interface for visualization
+- **Indexer**: the OpenSearch nodes that store and search the data
+- **Manager**: the Wazuh manager master and workers that handle the agents
+- **Dashboard**: the web interface
+
+Profiles apply to the `cluster` section of the chart, which deploys a `WazuhCluster` (Wazuh 4.x). They do not size the `clusterV5` section: set its resources in `clusterV5.spec` (see [WazuhClusterV5](../CRD-REFERENCE.md#wazuhclusterv5)).
 
 ## Available Profiles
 
 ### XS (Extra Small) - Testing Only
 
-Minimal profile for testing purposes only. **Not recommended for production.**
+Minimal profile for testing. **Do not use it in production.**
 
 | Component       | Replicas | CPU (req/lim) | Memory (req/lim) | Storage |
 | --------------- | -------- | ------------- | ---------------- | ------- |
@@ -39,7 +41,7 @@ helm template wazuh-cluster ./charts/wazuh-cluster \
 
 ### S (Small) - Development/Test
 
-Suitable for development environments and small test deployments.
+For development environments and small test deployments.
 
 | Component       | Replicas | CPU (req/lim) | Memory (req/lim) | Storage |
 | --------------- | -------- | ------------- | ---------------- | ------- |
@@ -64,7 +66,7 @@ helm template wazuh-cluster ./charts/wazuh-cluster \
 
 ### M (Medium) - Small Production
 
-Balanced profile for small production environments with high availability.
+For small production environments, with high availability.
 
 | Component       | Replicas | CPU (req/lim) | Memory (req/lim) | Storage |
 | --------------- | -------- | ------------- | ---------------- | ------- |
@@ -89,7 +91,7 @@ helm template wazuh-cluster ./charts/wazuh-cluster \
 
 ### L (Large) - Production
 
-High-capacity profile for production environments with high availability.
+For production environments, with high availability.
 
 | Component       | Replicas | CPU (req/lim) | Memory (req/lim) | Storage |
 | --------------- | -------- | ------------- | ---------------- | ------- |
@@ -114,7 +116,7 @@ helm template wazuh-cluster ./charts/wazuh-cluster \
 
 ### XL (Extra Large) - Enterprise
 
-Enterprise-grade profile for large-scale deployments.
+For large deployments.
 
 | Component       | Replicas | CPU (req/lim) | Memory (req/lim) | Storage |
 | --------------- | -------- | ------------- | ---------------- | ------- |
@@ -127,7 +129,7 @@ Enterprise-grade profile for large-scale deployments.
 
 - CPU: ~70 cores requests, ~140 cores limits
 - Memory: ~140Gi requests, ~280Gi limits
-- Storage: ~1700Gi
+- Storage: ~1600Gi
 
 **Use case:** Enterprise deployments, 5000+ agents, requires 10+ node cluster
 
@@ -139,17 +141,17 @@ helm template wazuh-cluster ./charts/wazuh-cluster \
 
 ## Profile Comparison
 
-| Profile | Indexer | Workers | Dashboard | Total CPU  | Total Memory | Total Storage | Max Agents |
-| ------- | ------- | ------- | --------- | ---------- | ------------ | ------------- | ---------- |
-| XS      | 1       | 0       | 1         | ~2 cores   | ~3Gi         | ~15Gi         | Testing    |
-| S       | 1       | 1       | 1         | ~3.5 cores | ~7Gi         | ~40Gi         | ~50        |
-| M       | 3       | 2       | 1         | ~19 cores  | ~38Gi        | ~210Gi        | ~500       |
-| L       | 3       | 3       | 2         | ~44 cores  | ~88Gi        | ~500Gi        | ~5000      |
-| XL      | 5       | 5       | 3         | ~140 cores | ~280Gi       | ~1700Gi       | 5000+      |
+| Profile | Indexer | Workers | Dashboard | CPU limits | Memory limits | Total Storage | Max Agents |
+| ------- | ------- | ------- | --------- | ---------- | ------------- | ------------- | ---------- |
+| XS      | 1       | 0       | 1         | ~2 cores   | ~3Gi          | ~15Gi         | Testing    |
+| S       | 1       | 1       | 1         | ~3.5 cores | ~7Gi          | ~40Gi         | ~50        |
+| M       | 3       | 2       | 1         | ~19 cores  | ~38Gi         | ~210Gi        | ~500       |
+| L       | 3       | 3       | 2         | ~44 cores  | ~88Gi         | ~500Gi        | ~5000      |
+| XL      | 5       | 5       | 3         | ~140 cores | ~280Gi        | ~1600Gi       | 5000+      |
 
 ## Customizing Profiles
 
-Profiles provide defaults that can be overridden. Custom values take precedence:
+A profile only sets defaults. Any value you set under `cluster.spec` overrides it:
 
 ```yaml
 # values.yaml
@@ -185,7 +187,7 @@ helm template wazuh-cluster ./charts/wazuh-cluster \
 
 ## Without Profiles
 
-You can skip profiles entirely and specify all values manually:
+To size everything yourself, disable the profile and set every value:
 
 ```yaml
 # values.yaml - No profile
@@ -226,21 +228,21 @@ cluster:
 
 ### Storage Considerations
 
-- **Indexer**: ~2-5GB per day per 100 agents (varies by log volume)
-- **Manager**: ~1GB per 100 agents for state/rules
-- Retention policies affect storage needs significantly
+- **Indexer**: ~2-5GB per day per 100 agents, depending on log volume
+- **Manager**: ~1GB per 100 agents for state and rules
+- Your retention policy drives most of the indexer storage
 
 ### Memory Considerations
 
-- OpenSearch (Indexer) requires ~50% of memory for JVM heap
-- Wazuh Manager memory scales with active agent connections
-- Dashboard memory is relatively constant
+- Give the OpenSearch JVM heap about 50% of the indexer memory
+- Manager memory grows with the number of connected agents
+- Dashboard memory stays roughly constant
 
 ### CPU Considerations
 
-- Indexer CPU scales with search/indexing load
-- Manager CPU scales with agent count and rule complexity
-- Dashboard CPU is relatively constant
+- Indexer CPU grows with the search and indexing load
+- Manager CPU grows with the agent count and rule complexity
+- Dashboard CPU stays roughly constant
 
 ## Recommendations
 

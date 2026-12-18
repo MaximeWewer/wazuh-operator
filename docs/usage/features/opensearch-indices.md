@@ -1,6 +1,8 @@
 # OpenSearch Index Management CRDs
 
-This guide covers CRDs for managing OpenSearch indices, templates, and lifecycle policies.
+This guide covers the CRDs that manage OpenSearch indices, templates and lifecycle policies.
+
+Each CR targets one or more clusters through `spec.clusterRefs`. These CRDs also work with Wazuh 5: set `kind: WazuhClusterV5` in the `clusterRefs` entry (the default is `WazuhCluster`). See [Cluster references](../CRD-REFERENCE.md#cluster-references) and [WazuhClusterV5](../CRD-REFERENCE.md#wazuhclusterv5).
 
 ## Overview
 
@@ -8,19 +10,19 @@ This guide covers CRDs for managing OpenSearch indices, templates, and lifecycle
 | ----------------------------- | ---------- | --------------------------------- |
 | `OpenSearchIndex`             | `osidx`    | Create and manage indices         |
 | `OpenSearchIndexTemplate`     | `osidxt`   | Index templates for auto-creation |
-| `OpenSearchComponentTemplate` | `osct`     | Reusable template components      |
+| `OpenSearchComponentTemplate` | `osctpl`   | Reusable template components      |
 | `OpenSearchISMPolicy`         | `osism`    | Index State Management policies   |
 | `OpenSearchSnapshotPolicy`    | `ossnap`   | Backup/snapshot policies          |
 
 ## OpenSearchIndex
 
-Create and manage individual indices.
+Creates and manages a single index.
 
 ### Spec Reference
 
 | Field             | Type     | Required | Description       |
 | ----------------- | -------- | -------- | ----------------- |
-| `clusterRef.name` | string   | Yes      | WazuhCluster name |
+| `clusterRefs`     | []object | Yes      | Target clusters (`name`, `namespace`, optional `kind`) |
 | `settings`        | object   | No       | Index settings    |
 | `mappings`        | object   | No       | Field mappings    |
 | `aliases`         | []object | No       | Index aliases     |
@@ -122,9 +124,7 @@ spec:
 
 ### Status Fields
 
-```bash
-kubectl get osidx -n wazuh
-```
+`kubectl get osidx` shows the health, document count, size and phase. The full status holds:
 
 | Field           | Description                     |
 | --------------- | ------------------------------- |
@@ -136,13 +136,13 @@ kubectl get osidx -n wazuh
 
 ## OpenSearchIndexTemplate
 
-Define templates for automatic index creation.
+Defines a template that OpenSearch applies to new indices matching its patterns.
 
 ### Spec Reference
 
 | Field             | Type     | Required | Description                    |
 | ----------------- | -------- | -------- | ------------------------------ |
-| `clusterRef.name` | string   | Yes      | WazuhCluster name              |
+| `clusterRefs`     | []object | Yes      | Target clusters (`name`, `namespace`, optional `kind`) |
 | `indexPatterns`   | []string | Yes      | Patterns to match              |
 | `template`        | object   | No       | Template definition            |
 | `composedOf`      | []string | No       | Component templates to include |
@@ -220,7 +220,7 @@ spec:
   indexPatterns:
     - "metrics-*"
   dataStream:
-    timestampField:
+    timestamp_field:
       name: "@timestamp"
     hidden: false
   template:
@@ -231,13 +231,13 @@ spec:
 
 ## OpenSearchComponentTemplate
 
-Create reusable template components.
+Creates a reusable building block for index templates.
 
 ### Spec Reference
 
 | Field             | Type   | Required | Description         |
 | ----------------- | ------ | -------- | ------------------- |
-| `clusterRef.name` | string | Yes      | WazuhCluster name   |
+| `clusterRefs`     | []object | Yes      | Target clusters (`name`, `namespace`, optional `kind`) |
 | `template`        | object | Yes      | Template definition |
 | `version`         | int    | No       | Component version   |
 | `_meta`           | object | No       | Metadata            |
@@ -301,13 +301,13 @@ spec:
 
 ## OpenSearchISMPolicy
 
-Index State Management policies for lifecycle management.
+Defines an Index State Management (ISM) policy that moves indices through lifecycle states.
 
 ### Spec Reference
 
 | Field             | Type     | Required | Description           |
 | ----------------- | -------- | -------- | --------------------- |
-| `clusterRef.name` | string   | Yes      | WazuhCluster name     |
+| `clusterRefs`     | []object | Yes      | Target clusters (`name`, `namespace`, optional `kind`) |
 | `description`     | string   | No       | Policy description    |
 | `defaultState`    | string   | Yes      | Initial state name    |
 | `states`          | []object | Yes      | State definitions     |
@@ -495,18 +495,19 @@ spec:
 
 ## OpenSearchSnapshotPolicy
 
-Automated backup policies.
+Defines an automated snapshot policy.
 
 ### Spec Reference
 
-| Field             | Type   | Required | Description            |
-| ----------------- | ------ | -------- | ---------------------- |
-| `clusterRef.name` | string | Yes      | WazuhCluster name      |
-| `description`     | string | No       | Policy description     |
-| `enabled`         | bool   | No       | Enable/disable policy  |
-| `snapshotConfig`  | object | Yes      | Snapshot configuration |
-| `schedule`        | object | Yes      | Execution schedule     |
-| `retention`       | object | No       | Retention settings     |
+| Field            | Type     | Required | Description                                            |
+| ---------------- | -------- | -------- | ------------------------------------------------------ |
+| `clusterRefs`    | []object | Yes      | Target clusters (`name`, `namespace`, optional `kind`) |
+| `description`    | string   | No       | Policy description                                     |
+| `repository`     | object   | Yes      | Repository `name`, `type` (`fs`, `s3`, `azure`, `gcs`) and `settings` |
+| `snapshotConfig` | object   | No       | Indices and snapshot options                           |
+| `creation`       | object   | Yes      | Creation `schedule` (cron) and `timeLimit`             |
+| `deletion`       | object   | No       | Deletion `schedule` and `condition` (retention)        |
+| `notification`   | object   | No       | Notification channel and conditions                    |
 
 ### Example
 
@@ -521,30 +522,38 @@ spec:
     - name: wazuh
       namespace: wazuh
   description: "Daily snapshot of all indices"
-  enabled: true
+  repository:
+    name: wazuh-backups
+    type: s3
   snapshotConfig:
-    repository: wazuh-backups
-    indices: "wazuh-*"
+    indices:
+      - "wazuh-*"
     ignoreUnavailable: true
     includeGlobalState: false
     partial: false
-  schedule:
-    cron:
+  creation:
+    schedule:
       expression: "0 0 * * *"
       timezone: "UTC"
-  retention:
-    expireAfter: "30d"
-    minCount: 7
-    maxCount: 30
+  deletion:
+    schedule:
+      expression: "0 1 * * *"
+      timezone: "UTC"
+    condition:
+      maxAge: "30d"
+      minCount: 7
+      maxCount: 30
 ```
+
+See [Backup and Restore](backup-restore.md) for repositories, manual snapshots and restores.
 
 ## Events
 
-The operator emits Kubernetes events for OpenSearch index CRDs, visible via `kubectl describe`:
+The operator emits Kubernetes events for the OpenSearch index CRs. `kubectl describe` shows them:
 
 | Event Type | Reason            | Description                          |
 | ---------- | ----------------- | ------------------------------------ |
-| Normal     | `Created`         | Index/template created in OpenSearch |
+| Normal     | `Created`         | Index created in OpenSearch          |
 | Normal     | `Synced`          | Resource successfully synchronized   |
 | Normal     | `Deleted`         | Resource deleted from OpenSearch     |
 | Warning    | `SyncFailed`      | Failed to sync to OpenSearch         |
@@ -563,25 +572,26 @@ kubectl get events -n wazuh --field-selector involvedObject.kind=OpenSearchIndex
 
 ## Validation Constraints
 
-OpenSearch index CRDs enforce validation rules:
+The OpenSearch index CRDs enforce these validation rules:
 
 | CRD                | Field                  | Constraint                                           |
 | ------------------ | ---------------------- | ---------------------------------------------------- |
 | `OpenSearchIndex`  | `aliases[].name`       | Min 1 char, max 255 chars                            |
-| `OpenSearchIndex`  | `aliases[].name`       | Pattern: lowercase letters, numbers, hyphens, dots   |
+| `OpenSearchIndex`  | `aliases[].name`       | Pattern: lowercase letters, numbers, `_`, `-`, `.`   |
 | `OpenSearchIndex`  | `settings.numberOfShards`   | Minimum 1                                       |
 | `OpenSearchIndex`  | `settings.numberOfReplicas` | Minimum 0                                       |
 
 ### Alias Name Rules
 
-Alias names must follow OpenSearch naming conventions:
+Alias names must:
 
-- Start with a lowercase letter or number
-- Contain only lowercase letters, numbers, hyphens (`-`), and dots (`.`)
-- Maximum 255 characters
+- Start with a lowercase letter or a number.
+- Contain only lowercase letters, numbers, underscores (`_`), hyphens (`-`) and dots (`.`).
+- Be at most 255 characters long.
 
 **Valid examples:** `logs-current`, `wazuh.alerts`, `2024-01-logs`
-**Invalid examples:** `Logs_Current` (uppercase/underscore), `-invalid` (starts with hyphen)
+
+**Invalid examples:** `Logs-Current` (uppercase), `-invalid` (starts with a hyphen)
 
 ## Common Operations
 
@@ -604,9 +614,9 @@ kubectl get osism -n wazuh
 kubectl get osism -n wazuh
 
 # Output:
-NAME                    CLUSTER   DEFAULT STATE   PHASE   DRIFT   AGE
-wazuh-retention-30d     wazuh     hot             Ready   false   5d
-wazuh-tiered-storage    wazuh     hot             Ready   false   3d
+NAME                    DEFAULT STATE   PHASE   DRIFT   AGE
+wazuh-retention-30d     hot             Ready   false   5d
+wazuh-tiered-storage    hot             Ready   false   3d
 ```
 
 ### Debug Index Issues

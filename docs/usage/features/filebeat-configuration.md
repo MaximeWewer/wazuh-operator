@@ -1,10 +1,12 @@
 # Filebeat Configuration CRD
 
-This guide covers the WazuhFilebeat CRD for managing Filebeat configuration in your Wazuh deployment.
+This guide covers the `WazuhFilebeat` CRD, which manages the Filebeat configuration of your Wazuh deployment.
+
+`WazuhFilebeat` works with `WazuhCluster` (Wazuh 4.x) only. Wazuh 5 managers do not use this CRD: see [WazuhClusterV5](../CRD-REFERENCE.md#wazuhclusterv5).
 
 ## Overview
 
-The `WazuhFilebeat` CRD provides declarative management of Filebeat configuration, including:
+With `WazuhFilebeat`, you declare these Filebeat files instead of editing them in the pods:
 
 - `filebeat.yml` configuration
 - `wazuh-template.json` (OpenSearch index template)
@@ -16,13 +18,13 @@ The `WazuhFilebeat` CRD provides declarative management of Filebeat configuratio
 
 ## WazuhFilebeat
 
-Configure Filebeat for shipping Wazuh alerts and archives to OpenSearch.
+Configures how Filebeat ships Wazuh alerts and archives to OpenSearch.
 
 ### Spec Reference
 
 | Field        | Type                                            | Required | Description                     |
 | ------------ | ----------------------------------------------- | -------- | ------------------------------- |
-| `clusterRef` | [WazuhClusterReference](#wazuhclusterreference) | Yes      | Reference to the WazuhCluster   |
+| `clusterRefs` | [][WazuhClusterReference](#wazuhclusterreference) | Yes    | WazuhClusters to configure (at least one) |
 | `alerts`     | [AlertsConfig](#alertsconfig)                   | No       | Alerts module configuration     |
 | `archives`   | [ArchivesConfig](#archivesconfig)               | No       | Archives module configuration   |
 | `template`   | [TemplateConfig](#templateconfig)               | No       | Index template configuration    |
@@ -36,19 +38,19 @@ Configure Filebeat for shipping Wazuh alerts and archives to OpenSearch.
 | Field       | Type   | Required | Description                          |
 | ----------- | ------ | -------- | ------------------------------------ |
 | `name`      | string | Yes      | Name of the WazuhCluster             |
-| `namespace` | string | No       | Namespace (defaults to CR namespace) |
+| `namespace` | string | Yes      | Namespace of the WazuhCluster        |
 
 #### AlertsConfig
 
 | Field     | Type | Default | Description                    |
 | --------- | ---- | ------- | ------------------------------ |
-| `enabled` | bool | `true`  | Enable/disable alerts shipping |
+| `enabled` | bool | `true`  | Ship alerts                    |
 
 #### ArchivesConfig
 
 | Field     | Type | Default | Description                      |
 | --------- | ---- | ------- | -------------------------------- |
-| `enabled` | bool | `false` | Enable/disable archives shipping |
+| `enabled` | bool | `false` | Ship archives                    |
 
 #### TemplateConfig
 
@@ -117,13 +119,22 @@ Configure Filebeat for shipping Wazuh alerts and archives to OpenSearch.
 | -------------------- | ----------- | ---------------------------------------- |
 | `phase`              | string      | `Pending`, `Ready`, `Failed`, `Updating` |
 | `conditions`         | []Condition | Standard Kubernetes conditions           |
-| `configMapRef`       | object      | Reference to generated ConfigMap         |
-| `lastAppliedTime`    | Time        | When config was last applied             |
 | `observedGeneration` | int64       | Last observed generation                 |
 | `message`            | string      | Additional status information            |
-| `templateVersion`    | string      | Applied template version                 |
-| `pipelineVersion`    | string      | Applied pipeline version                 |
-| `configHash`         | string      | Hash of current configuration            |
+| `clusterStatuses`    | []object    | One entry per target cluster (see below) |
+
+Each `clusterStatuses` entry holds:
+
+| Field             | Type   | Description                              |
+| ----------------- | ------ | ---------------------------------------- |
+| `name`, `namespace` | string | Target WazuhCluster                    |
+| `phase`           | string | Phase for this cluster                   |
+| `configMapRef`    | object | Reference to the generated ConfigMap     |
+| `lastAppliedTime` | Time   | When the configuration was last applied  |
+| `templateVersion` | string | Applied template version                 |
+| `pipelineVersion` | string | Applied pipeline version                 |
+| `configHash`      | string | Hash of the current configuration        |
+| `message`         | string | Details for this cluster                 |
 
 ## Examples
 
@@ -154,7 +165,7 @@ spec:
 
 ### Advanced Configuration
 
-Configuration with custom template and pipeline settings:
+With custom template and pipeline settings:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -191,7 +202,7 @@ spec:
 
 ### Custom Template from ConfigMap
 
-Using a fully custom template and pipeline from ConfigMaps:
+With a fully custom template and pipeline, read from ConfigMaps:
 
 ```yaml
 apiVersion: resources.wazuh.com/v1
@@ -288,17 +299,17 @@ data:
 
 ## How It Works
 
-1. **Create WazuhFilebeat CR**: Define your Filebeat configuration
-2. **Operator generates ConfigMap**: The operator creates a ConfigMap with:
+1. **You create a WazuhFilebeat CR** with your Filebeat configuration.
+2. **The operator generates a ConfigMap** in each target cluster's namespace, with:
    - `filebeat.yml`: Filebeat configuration
-   - `wazuh-template.json`: Index template for OpenSearch
-   - `pipeline.json`: Ingest pipeline definition
-3. **Manager pods mount ConfigMap**: The WazuhCluster reconciler automatically mounts the generated ConfigMap to Manager pods
-4. **Rolling updates**: Changes to WazuhFilebeat trigger rolling updates via ConfigMap hash annotation
+   - `wazuh-template.json`: index template for OpenSearch
+   - `pipeline.json`: ingest pipeline definition
+3. **The manager pods mount the ConfigMap**: the WazuhCluster reconciler mounts it for you.
+4. **Changes roll the managers**: a change to the WazuhFilebeat updates the ConfigMap hash annotation, which triggers a rolling update.
 
 ## Monitoring Status
 
-Check the status of your WazuhFilebeat configuration:
+Check the status of your WazuhFilebeat:
 
 ```bash
 # List all WazuhFilebeat resources
@@ -315,7 +326,7 @@ kubectl get configmap -n wazuh -l app.kubernetes.io/component=filebeat
 
 ### WazuhFilebeat stuck in Pending
 
-1. Check the WazuhCluster exists and is Ready:
+1. Check that the WazuhCluster exists and is Ready:
 
    ```bash
    kubectl get wazuhcluster -n wazuh
@@ -327,7 +338,7 @@ kubectl get configmap -n wazuh -l app.kubernetes.io/component=filebeat
    kubectl describe wazuhfilebeat wazuh-filebeat -n wazuh
    ```
 
-### ConfigMap not being created
+### ConfigMap not created
 
 1. Check operator logs:
 
@@ -335,16 +346,16 @@ kubectl get configmap -n wazuh -l app.kubernetes.io/component=filebeat
    kubectl logs -n wazuh-operator deploy/wazuh-operator-controller-manager
    ```
 
-2. Verify RBAC permissions for ConfigMaps
+2. Check the operator's RBAC permissions on ConfigMaps
 
 ### Custom template/pipeline not applied
 
-1. Verify the referenced ConfigMap exists:
+1. Check that the referenced ConfigMap exists:
 
    ```bash
    kubectl get configmap custom-wazuh-template -n wazuh
    ```
 
-2. Check the key name matches exactly
+2. Check that the key name matches exactly
 
-3. Validate JSON syntax in the ConfigMap data
+3. Validate the JSON syntax of the ConfigMap data

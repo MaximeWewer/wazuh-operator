@@ -1,6 +1,6 @@
 # ArgoCD Integration
 
-This directory contains ArgoCD Application manifests for deploying Wazuh Operator and clusters.
+This directory contains ArgoCD Application manifests that deploy the Wazuh Operator and Wazuh clusters.
 
 ## Prerequisites
 
@@ -23,15 +23,15 @@ kubectl apply -f cluster-application.yaml
 
 ## Files
 
-- `operator-application.yaml` - ArgoCD Application for the operator
-- `cluster-application.yaml` - ArgoCD Application for a Wazuh cluster
-- `appproject.yaml` - Optional AppProject for isolation
+- `operator-application.yaml`: ArgoCD Application for the operator
+- `cluster-application.yaml`: ArgoCD Application for a Wazuh cluster
+- `appproject.yaml`: optional AppProject for isolation
 
 ## Customization
 
 ### Using Helm Values
 
-Edit the `helm.values` section in the Application manifests to customize:
+To customize the deployment, edit the `helm.values` section of the Application manifests:
 
 ```yaml
 spec:
@@ -46,19 +46,36 @@ spec:
 
 ### Using Kustomize
 
-For kustomize-based deployment:
+To keep your cluster manifests in Kustomize instead of Helm values, install the operator with
+`operator-application.yaml`, then point a second Application at a directory of your own GitOps
+repository. This repository does not ship that directory: it holds your `WazuhCluster` (or
+`WazuhClusterV5`) and your content resources.
 
 ```yaml
+# wazuh/production/kustomization.yaml, in your repository
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wazuh
+resources:
+  - ../base               # WazuhCluster, WazuhRule, OpenSearchUser...
+patches:
+  - path: cluster-size.yaml
+```
+
+```yaml
+# The Application that syncs it
 spec:
   source:
-    repoURL: https://github.com/MaximeWewer/wazuh-operator.git
-    path: config/overlays/production
+    repoURL: https://github.com/<your-org>/<your-gitops-repo>.git
+    path: wazuh/production
     targetRevision: main
 ```
 
+The manifests in [`docs/usage/examples/`](../../) are a good starting point for `../base`.
+
 ## Multi-Environment Setup
 
-For multiple environments, create separate Applications with different:
+For multiple environments, create one Application per environment, each with its own:
 
 - `spec.destination.namespace`
 - `spec.source.helm.values`
@@ -66,7 +83,7 @@ For multiple environments, create separate Applications with different:
 
 ## Sync Policies
 
-The examples use manual sync. For automated GitOps:
+The examples use manual sync. To sync automatically:
 
 ```yaml
 spec:

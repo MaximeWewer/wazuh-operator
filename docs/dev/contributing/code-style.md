@@ -1,14 +1,14 @@
 # Code Style Guide
 
-This document describes coding conventions for the Wazuh Operator.
+This guide lists the coding conventions of the Wazuh Operator.
 
 ## Go Conventions
 
 ### General
 
-- Follow [Effective Go](https://golang.org/doc/effective_go.html)
-- Use `gofmt` for formatting
-- Run `golangci-lint` before committing
+- Follow [Effective Go](https://golang.org/doc/effective_go.html).
+- Format with `gofmt`.
+- Run `make lint` (`golangci-lint`) before committing. It must report `0 issues.`.
 
 ### Naming
 
@@ -90,6 +90,8 @@ internal/opensearch/reconciler/
 └── ...                              # Security/index CRD reconcilers
 ```
 
+Wazuh 5 code (`WazuhClusterV5` and its companion kinds) lives in the flat `internal/wazuh5/` package, with content API helpers in `internal/wazuh5/content/`.
+
 ### Builder Pattern
 
 ```go
@@ -120,7 +122,7 @@ func (b *IndexerStatefulSetBuilder) Build() *appsv1.StatefulSet {
 
 ### Labels
 
-Use standard Kubernetes labels:
+Use the standard Kubernetes labels:
 
 ```go
 labels := map[string]string{
@@ -135,7 +137,7 @@ labels := map[string]string{
 
 ### Annotations
 
-Use `wazuh.com/` prefix for custom annotations:
+Prefix custom annotations with `wazuh.com/`:
 
 ```go
 annotations := map[string]string{
@@ -146,7 +148,7 @@ annotations := map[string]string{
 
 ### Owner References
 
-Always set owner references:
+Always set an owner reference:
 
 ```go
 if err := ctrl.SetControllerReference(cluster, resource, r.Scheme); err != nil {
@@ -252,9 +254,9 @@ var _ = Describe("Component", func() {
 
 ### Code Comments
 
-- All exported types and functions must have comments
-- Comments should be complete sentences
-- Start with the name of the thing being documented
+- Comment every exported type and function.
+- Write comments as complete sentences.
+- Start the comment with the name of the documented item.
 
 ### Inline Comments
 
@@ -265,7 +267,7 @@ result := computeHash(data) // SHA256 hash of certificate data
 
 ## Linting
 
-Run before committing:
+Run these before committing:
 
 ```bash
 # Format

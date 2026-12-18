@@ -1,6 +1,6 @@
 # Flux Integration
 
-This directory contains Flux resources for deploying Wazuh Operator and clusters.
+This directory contains Flux resources that deploy the Wazuh Operator and Wazuh clusters.
 
 ## Prerequisites
 
@@ -31,15 +31,15 @@ kubectl apply -f cluster-helmrelease.yaml
 
 ## Files
 
-- `helm-repository.yaml` - HelmRepository source for OCI charts
-- `git-repository.yaml` - GitRepository source for Git-based deployment
-- `operator-helmrelease.yaml` - HelmRelease for the operator
-- `cluster-helmrelease.yaml` - HelmRelease for Wazuh clusters
-- `kustomization.yaml` - Flux Kustomization for organizing resources
+- `helm-repository.yaml`: HelmRepository source for the OCI charts
+- `git-repository.yaml`: GitRepository source for a Git-based deployment
+- `operator-helmrelease.yaml`: HelmRelease for the operator
+- `cluster-helmrelease.yaml`: HelmRelease for Wazuh clusters
+- `kustomization.yaml`: Kustomization that groups the resources
 
 ## Using with Flux Kustomization
 
-For a complete GitOps setup, use Flux Kustomization:
+For a complete GitOps setup, add a Flux Kustomization that points to this directory:
 
 ```yaml
 apiVersion: kustomize.toolkit.fluxcd.io/v1
@@ -49,7 +49,7 @@ metadata:
   namespace: flux-system
 spec:
   interval: 10m
-  path: ./examples/gitops/flux
+  path: ./docs/usage/examples/gitops/flux
   prune: true
   sourceRef:
     kind: GitRepository
@@ -58,7 +58,7 @@ spec:
 
 ## Multi-Environment Setup
 
-For multiple environments, create separate directories:
+For multiple environments, create one directory per environment:
 
 ```text
 flux/
@@ -75,7 +75,7 @@ flux/
 
 ## Secrets Management
 
-For production, use Flux SOPS or External Secrets:
+In production, encrypt Secrets with Flux SOPS or use External Secrets:
 
 ```yaml
 apiVersion: v1

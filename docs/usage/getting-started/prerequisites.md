@@ -1,6 +1,15 @@
 # Prerequisites and Requirements
 
-This document is the single source of truth for all prerequisites and requirements needed to run the Wazuh Operator.
+This page lists everything you need to run the Wazuh Operator. Other pages link here instead of repeating it.
+
+## Supported Wazuh versions
+
+| Wazuh                 | Custom resource  | API version                    |
+| --------------------- | ---------------- | ------------------------------ |
+| 4.9.0 to 4.14.x       | `WazuhCluster`   | `resources.wazuh.com/v1`       |
+| 5.0.0 (alpha)         | `WazuhClusterV5` | `resources.wazuh.com/v1alpha1` |
+
+Wazuh 5 is not an in-place upgrade of 4.x. See [Getting started with Wazuh 5](wazuh5.md) and the [CRD Reference](../CRD-REFERENCE.md#wazuh-versions).
 
 ## Kubernetes Cluster Requirements
 
@@ -24,7 +33,7 @@ This document is the single source of truth for all prerequisites and requiremen
 
 | Tool                                                 | Minimum Version | Purpose                  |
 | ---------------------------------------------------- | --------------- | ------------------------ |
-| [Go](https://go.dev/dl/)                             | 1.26+           | Build operator           |
+| [Go](https://go.dev/dl/)                             | 1.27+           | Build operator           |
 | [Docker](https://docs.docker.com/get-docker/)        | 20.10+          | Container builds         |
 | [Make](https://www.gnu.org/software/make/)           | 3.81+           | Build automation         |
 | [Minikube](https://minikube.sigs.k8s.io/docs/start/) | 1.30+           | Local testing (optional) |
@@ -48,7 +57,7 @@ make --version
 
 ### Storage
 
-The operator requires a StorageClass that supports dynamic provisioning:
+You need a StorageClass with dynamic provisioning:
 
 ```bash
 # Check available StorageClasses
@@ -60,7 +69,7 @@ kubectl get storageclass -o name | grep -q default && echo "Default StorageClass
 
 ### RBAC
 
-The operator requires cluster-admin privileges to install CRDs. Ensure your user has sufficient permissions:
+Installing the CRDs needs cluster-admin privileges. Check that your user can create them:
 
 ```bash
 kubectl auth can-i create customresourcedefinitions --all-namespaces
@@ -68,7 +77,7 @@ kubectl auth can-i create customresourcedefinitions --all-namespaces
 
 ### Resource Quotas
 
-If your cluster has resource quotas, ensure sufficient resources are available:
+If your cluster enforces resource quotas, check that each profile fits:
 
 | Profile         | CPU Requests | Memory Requests | Storage |
 | --------------- | ------------ | --------------- | ------- |
@@ -78,13 +87,13 @@ If your cluster has resource quotas, ensure sufficient resources are available:
 | L (production)  | ~22 cores    | ~44Gi           | ~500Gi  |
 | XL (enterprise) | ~70 cores    | ~140Gi          | ~1.7Ti  |
 
-See [Sizing Guide](../features/sizing.md) for detailed resource planning.
+See the [Sizing Guide](../features/sizing.md) for detailed resource planning.
 
 ## Optional Components
 
 ### Prometheus Operator
 
-Required for ServiceMonitor/PodMonitor support:
+ServiceMonitor and PodMonitor support needs the Prometheus Operator:
 
 ```bash
 # Check if Prometheus Operator is installed
@@ -93,5 +102,6 @@ kubectl get crd servicemonitors.monitoring.coreos.com
 
 ## Next Steps
 
-- [Installation Guide](installation.md) - Install the operator
-- [Quick Start](quick-start.md) - Deploy your first cluster
+- [Installation Guide](installation.md): install the operator
+- [Quick Start](quick-start.md): deploy your first Wazuh 4.x cluster
+- [Getting started with Wazuh 5](wazuh5.md): deploy Wazuh 5.0 (alpha)

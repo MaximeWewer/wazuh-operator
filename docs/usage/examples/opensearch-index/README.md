@@ -1,7 +1,7 @@
 # OpenSearch Index Management Examples
 
-Manage OpenSearch indices, templates and lifecycle (ISM). For security CRDs,
-see [../opensearch-security/](../opensearch-security/).
+Manage OpenSearch indices, templates and their lifecycle (ISM). For security
+CRDs, see [../opensearch-security/](../opensearch-security/).
 
 | File | Kind | Description |
 | ---- | ---- | ----------- |
