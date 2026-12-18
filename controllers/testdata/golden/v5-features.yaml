@@ -289,14 +289,22 @@ CronJob/nightly:
                 for p in 'etc/client.keys' 'queue/rids' 'queue/agents-timestamp' 'etc/shared' 'multigroups'; do [ -e "$p" ] && FILES="$FILES $p"; done
                 DB=""
                 mkdir -p /tmp/work/queue/db
-                if command -v sqlite3 >/dev/null; then
+                SNAP=""
+                if command -v socat >/dev/null && [ -S /manager/queue/sockets/wdb.sock ]; then
+                  SNAP=$(printf '\024\000\000\000global backup create' | socat -t 30 - UNIX-CONNECT:/manager/queue/sockets/wdb.sock | grep -ao 'global.db-backup-[^"]*\.gz' | head -1 || true)
+                  if [ -n "$SNAP" ]; then SNAP=/manager/backup/db/$SNAP; fi
+                fi
+                if [ -n "$SNAP" ] && [ -f "$SNAP" ]; then
+                  gunzip -c "$SNAP" > /tmp/work/queue/db/global.db
+                  echo "global.db taken from a snapshot wazuh-db took now"
+                elif command -v sqlite3 >/dev/null; then
                   sqlite3 "file:/manager/queue/db/global.db?mode=ro" ".backup /tmp/work/queue/db/global.db"
                   echo "global.db copied online"
                 else
                   SNAP=$(ls -1 /manager/backup/db/global.db-backup-*.gz 2>/dev/null | sort | tail -1)
-                  [ -n "$SNAP" ] || { echo "no sqlite3 and no wazuh-db snapshot: cannot copy global.db" >&2; exit 1; }
+                  [ -n "$SNAP" ] || { echo "no socat, no sqlite3 and no wazuh-db snapshot: cannot copy global.db" >&2; exit 1; }
                   gunzip -c "$SNAP" > /tmp/work/queue/db/global.db
-                  echo "global.db taken from the snapshot $SNAP"
+                  echo "WARNING: global.db taken from the periodic snapshot $SNAP: agents changed since are not in this backup"
                 fi
                 DB=queue/db/global.db
                 # shellcheck disable=SC2086
