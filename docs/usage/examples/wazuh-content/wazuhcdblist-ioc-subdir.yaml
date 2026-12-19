@@ -67,17 +67,20 @@ spec:
 # Recommended: instead of static `content`, point the lists at live threat-intel
 # feeds so the operator fetches and auto-refreshes them (a stale IOC list is useless).
 # The iplist/keylist converters skip feed header comments (lines starting with '#').
-# Example with free abuse.ch feeds:
+# Example with free feeds:
 #
-#   # IPs -> Feodo Tracker botnet C2 (format: iplist)
+#   # IPs -> NetAPI: addresses that attacked its honeypot sensors in the last
+#   # 48 hours, rebuilt hourly, no key (format: iplist)
 #   spec:
 #     listName: threat-intel/malicious-ip
 #     format: iplist
 #     source:
-#       url: https://feodotracker.abuse.ch/downloads/ipblocklist.txt
-#       refreshInterval: 12h
+#       url: https://netapi.com/api2/netapi-compromised-ips.txt
+#       refreshInterval: 6h
 #
-#   # SHA256 hashes -> MalwareBazaar recent (format: keylist)
+#   # SHA256 hashes -> MalwareBazaar recent (format: keylist). abuse.ch retired
+#   # its keyless exports in October 2026 (the URL below now answers 410), so this
+#   # needs the keyed export with your abuse.ch Auth-Key through `urlSecretRef`.
 #   spec:
 #     listName: threat-intel/malware-hashes
 #     format: keylist
