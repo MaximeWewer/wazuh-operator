@@ -283,6 +283,7 @@ CronJob/nightly:
                 REMOTE="remote:backups/${S3_PREFIX}"
                 mkdir -p /tmp/work
                 ARCHIVE='nightly'-$(date -u +%Y%m%d-%H%M%S).tar.gz
+                WARNINGS=""
                 make_archive() {
                 cd /manager
                 FILES=""
@@ -304,7 +305,8 @@ CronJob/nightly:
                   SNAP=$(ls -1 /manager/backup/db/global.db-backup-*.gz 2>/dev/null | sort | tail -1)
                   [ -n "$SNAP" ] || { echo "no socat, no sqlite3 and no wazuh-db snapshot: cannot copy global.db" >&2; exit 1; }
                   gunzip -c "$SNAP" > /tmp/work/queue/db/global.db
-                  echo "WARNING: global.db taken from the periodic snapshot $SNAP: agents changed since are not in this backup"
+                  WARNINGS="global.db taken from the periodic snapshot $SNAP: agents changed since are not in this backup"
+                  echo "WARNING: $WARNINGS"
                 fi
                 DB=queue/db/global.db
                 # shellcheck disable=SC2086
@@ -314,9 +316,9 @@ CronJob/nightly:
                 make_archive "/tmp/$ARCHIVE"
                 rclone copyto "/tmp/$ARCHIVE" "$REMOTE/$ARCHIVE"
                 echo "uploaded $ARCHIVE ($(wc -c < "/tmp/$ARCHIVE") bytes)"
-                rclone lsf --files-only --include 'nightly-*.tar.gz' "$REMOTE" | sort | awk -v keep=7 '{a[NR]=$0} END {for (i = 1; i <= NR-keep; i++) print a[i]}' |
+                rclone lsf --files-only --include 'nightly-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].tar.gz' "$REMOTE" | sort | awk -v keep=7 '{a[NR]=$0} END {for (i = 1; i <= NR-keep; i++) print a[i]}' |
                   while read -r old; do rclone deletefile "$REMOTE/$old" && echo "deleted $old"; done
-                printf '%s' "$ARCHIVE" > /dev/termination-log
+                { printf '%s' "$ARCHIVE"; [ -z "$WARNINGS" ] || printf '\nWARNING: %s' "$WARNINGS"; } > /dev/termination-log
               env:
               - name: HOME
                 value: /tmp

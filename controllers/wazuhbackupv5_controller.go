@@ -117,13 +117,20 @@ func (r *WazuhBackupV5Reconciler) reportRuns(ctx context.Context, b *wazuhv1alph
 	if b.Spec.Schedule == "" {
 		phase, reason, msg = backupV5Running, "Running", "the backup job is starting"
 	}
+	var warnings []string
 	for i := range jobs {
 		job := &jobs[i]
 		switch {
 		case jobFinished(job, batchv1.JobComplete):
-			archive, _ := r.jobMessage(ctx, job)
+			out, _ := r.jobMessage(ctx, job)
+			var archive string
+			archive, warnings = wazuh5.SplitTerminationMessage(out)
 			b.Status.LastBackup = &wazuhv1alpha1.BackupV5Archive{Name: archive, Job: job.Name, CompletedAt: job.Status.CompletionTime}
 			phase, reason, msg = idle, "Succeeded", "last backup: "+archive
+			if len(warnings) > 0 {
+				reason = "SucceededWithWarnings"
+				msg += " (warning: " + strings.Join(warnings, "; ") + ")"
+			}
 		case jobFinished(job, batchv1.JobFailed):
 			out, _ := r.jobMessage(ctx, job)
 			b.Status.LastFailedJob = job.Name
@@ -132,6 +139,14 @@ func (r *WazuhBackupV5Reconciler) reportRuns(ctx context.Context, b *wazuhv1alph
 			phase, reason, msg = backupV5Running, "Running", "job "+job.Name+" is running"
 		}
 	}
+	// A run that fell back to a degraded copy (the periodic global.db
+	// snapshot) succeeded, but its archive misses data: report it.
+	degraded := metav1.Condition{Type: "Degraded", Status: metav1.ConditionFalse, Reason: "NoWarnings",
+		Message: "the last backup ran without warnings", ObservedGeneration: b.Generation}
+	if len(warnings) > 0 {
+		degraded.Status, degraded.Reason, degraded.Message = metav1.ConditionTrue, "BackupWarnings", strings.Join(warnings, "; ")
+	}
+	meta.SetStatusCondition(&b.Status.Conditions, degraded)
 	if phase == backupV5Failed && b.Spec.Schedule != "" {
 		// The next run may succeed: the failure stays visible until then.
 		reason = "LastRunFailed"

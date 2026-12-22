@@ -18,6 +18,8 @@ package wazuh5
 
 import (
 	"os/exec"
+	"path"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,6 +63,8 @@ func TestBackupJob(t *testing.T) {
 		`sqlite3 "file:/manager/queue/db/global.db?mode=ro"`, "backup/db/global.db-backup-",
 		"'etc/client.keys' 'queue/rids' 'queue/agents-timestamp' 'etc/shared' 'multigroups'",
 		`rclone copyto "/tmp/$ARCHIVE" "$REMOTE/$ARCHIVE"`, "keep=3", "--min-age '30d'", "/dev/termination-log",
+		"--include '" + ArchiveGlob("nightly") + "'",
+		`WARNINGS="global.db taken from the periodic snapshot`, `printf '\nWARNING: %s' "$WARNINGS"`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("backup script lacks %q:\n%s", want, script)
@@ -107,7 +111,8 @@ func TestRestoreJob(t *testing.T) {
 	script := pod.Containers[0].Command[2]
 	checkShell(t, "restore", script)
 	for _, want := range []string{
-		`--include 'nightly-*.tar.gz' "$REMOTE" | sort | tail -1`, `"$REMOTE/pre-restore/$PRE"`,
+		`--include 'nightly-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].tar.gz' "$REMOTE" | sort | tail -1`,
+		`"$REMOTE/pre-restore/$PRE"`, "|| touch /tmp/read-failed; } | tar -xpf -", `[ ! -e /tmp/read-failed ] ||`,
 		"rm -f /manager/queue/db/global.db-journal", "'queue/db/global.db'", "-type f -o -type l",
 	} {
 		if !strings.Contains(script, want) {
@@ -126,6 +131,38 @@ func TestRestoreJob(t *testing.T) {
 	checkShell(t, "restore of an archive", script)
 	if !strings.Contains(script, "ARCHIVE='nightly-20261216-020000.tar.gz'") || strings.Contains(script, "pre-restore") {
 		t.Errorf("explicit archive without pre-restore backup:\n%s", script)
+	}
+}
+
+func TestArchiveGlob(t *testing.T) {
+	glob := ArchiveGlob("nightly")
+	for name, want := range map[string]bool{
+		"nightly-20261216-020000.tar.gz":      true,
+		"nightly-eu-20261216-020000.tar.gz":   false,
+		"nightly-2026121-020000.tar.gz":       false,
+		"nightly-20261216-020000.tar.gz.part": false,
+	} {
+		if got, _ := path.Match(glob, name); got != want {
+			t.Errorf("%s matches %s: %v, want %v", glob, name, got, want)
+		}
+	}
+}
+
+func TestSplitTerminationMessage(t *testing.T) {
+	tests := []struct {
+		msg      string
+		archive  string
+		warnings []string
+	}{
+		{"nightly-20261216-020000.tar.gz", "nightly-20261216-020000.tar.gz", nil},
+		{"nightly-20261216-020000.tar.gz\nWARNING: global.db taken from the periodic snapshot x", "nightly-20261216-020000.tar.gz",
+			[]string{"global.db taken from the periodic snapshot x"}},
+	}
+	for _, tt := range tests {
+		archive, warnings := SplitTerminationMessage(tt.msg)
+		if archive != tt.archive || !slices.Equal(warnings, tt.warnings) {
+			t.Errorf("SplitTerminationMessage(%q) = %q, %q", tt.msg, archive, warnings)
+		}
 	}
 }
 

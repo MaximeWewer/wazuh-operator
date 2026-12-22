@@ -141,7 +141,8 @@ else
   SNAP=$(ls -1 %[1]s/backup/db/global.db-backup-*.gz 2>/dev/null | sort | tail -1)
   [ -n "$SNAP" ] || { echo "no socat, no sqlite3 and no wazuh-db snapshot: cannot copy global.db" >&2; exit 1; }
   gunzip -c "$SNAP" > /tmp/work/%[2]s
-  echo "WARNING: global.db taken from the periodic snapshot $SNAP: agents changed since are not in this backup"
+  WARNINGS="global.db taken from the periodic snapshot $SNAP: agents changed since are not in this backup"
+  echo "WARNING: $WARNINGS"
 fi
 DB=%[2]s
 `, managerVolumeMount, globalDB, wdbSocket)
@@ -159,14 +160,14 @@ func BuildBackupScript(b *wazuhv1alpha1.WazuhBackupV5, prefix string) string {
 	access := jobs.BackupStorageAccess(b.Spec.Storage)
 	var s strings.Builder
 	s.WriteString(storageScriptHead(access, prefix))
-	fmt.Fprintf(&s, "ARCHIVE=%s-$(date -u +%%Y%%m%%d-%%H%%M%%S).tar.gz\n", shellQuote(b.Name))
+	fmt.Fprintf(&s, "ARCHIVE=%s-$(date -u +%%Y%%m%%d-%%H%%M%%S).tar.gz\nWARNINGS=\"\"\n", shellQuote(b.Name))
 	s.WriteString("make_archive() {\n" + archiveCommands(BackupPaths(b.Spec.Components), BackupCoversDatabase(b.Spec.Components), true) + "}\n")
 	s.WriteString(`make_archive "/tmp/$ARCHIVE"
 rclone copyto "/tmp/$ARCHIVE" "$REMOTE/$ARCHIVE"
 echo "uploaded $ARCHIVE ($(wc -c < "/tmp/$ARCHIVE") bytes)"
 `)
 	if r := b.Spec.Retention; r != nil {
-		include := shellQuote(b.Name + "-*.tar.gz")
+		include := shellQuote(ArchiveGlob(b.Name))
 		if r.MaxBackups > 0 {
 			fmt.Fprintf(&s, `rclone lsf --files-only --include %s "$REMOTE" | sort | awk -v keep=%d '{a[NR]=$0} END {for (i = 1; i <= NR-keep; i++) print a[i]}' |
   while read -r old; do rclone deletefile "$REMOTE/$old" && echo "deleted $old"; done
@@ -176,8 +177,27 @@ echo "uploaded $ARCHIVE ($(wc -c < "/tmp/$ARCHIVE") bytes)"
 			fmt.Fprintf(&s, "rclone delete --min-age %s --include %s \"$REMOTE\"\n", shellQuote(r.MaxAge), include)
 		}
 	}
-	s.WriteString(`printf '%s' "$ARCHIVE" > /dev/termination-log` + "\n")
+	// The archive name, then the warnings of the run on the next lines.
+	s.WriteString(`{ printf '%s' "$ARCHIVE"; [ -z "$WARNINGS" ] || printf '\nWARNING: %s' "$WARNINGS"; } > /dev/termination-log` + "\n")
 	return s.String()
+}
+
+// ArchiveGlob is the rclone filter matching the archives of backup name only:
+// NAME-YYYYMMDD-HHMMSS.tar.gz, not those of a backup named NAME-<suffix>.
+func ArchiveGlob(name string) string {
+	return name + "-" + strings.Repeat("[0-9]", 8) + "-" + strings.Repeat("[0-9]", 6) + ".tar.gz"
+}
+
+// SplitTerminationMessage splits the termination message of a successful
+// backup run into the archive name and its warnings.
+func SplitTerminationMessage(msg string) (archive string, warnings []string) {
+	lines := strings.Split(strings.TrimSpace(msg), "\n")
+	for _, l := range lines[1:] {
+		if l = strings.TrimSpace(l); l != "" {
+			warnings = append(warnings, strings.TrimPrefix(l, "WARNING: "))
+		}
+	}
+	return strings.TrimSpace(lines[0]), warnings
 }
 
 // BuildRestoreScript returns the script of a restore: archive is the file to restore,
@@ -193,7 +213,7 @@ func BuildRestoreScript(r *wazuhv1alpha1.WazuhRestoreV5, storage wazuhv1.BackupS
 	} else {
 		fmt.Fprintf(&s, `ARCHIVE=$(rclone lsf --files-only --include %s "$REMOTE" | sort | tail -1)
 [ -n "$ARCHIVE" ] || { echo "no archive of %s in $REMOTE" >&2; exit 1; }
-`, shellQuote(backupName+"-*.tar.gz"), backupName)
+`, shellQuote(ArchiveGlob(backupName)), backupName)
 	}
 	s.WriteString(`echo "restoring $ARCHIVE"
 rclone copyto "$REMOTE/$ARCHIVE" /tmp/restore.tar.gz
@@ -221,7 +241,10 @@ for p in %s; do [ -e "$p" ] && FILES="$FILES $p"; done
 # Files and links only: some directories belong to root, whose mode the job cannot set.
 # shellcheck disable=SC2086
 find $FILES \( -type f -o -type l \) > /tmp/files
-tar -cf - -T /tmp/files | tar -xpf - -C %s -m --no-same-owner
+# No pipefail in sh: a failure of the reading tar is recorded in a file.
+rm -f /tmp/read-failed
+{ tar -cf - -T /tmp/files || touch /tmp/read-failed; } | tar -xpf - -C %s -m --no-same-owner
+[ ! -e /tmp/read-failed ] || { echo "reading the extracted files failed" >&2; exit 1; }
 echo "restored:$FILES"
 printf '%%s' "$ARCHIVE" > /dev/termination-log
 `, shellWords(all), managerVolumeMount)

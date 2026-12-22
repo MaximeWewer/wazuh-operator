@@ -24,6 +24,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -120,6 +121,27 @@ var _ = Describe("WazuhBackupV5 and WazuhRestoreV5 controllers", func() {
 		Expect(b.Status.LastBackup.Name).To(Equal("once-20261216-020000.tar.gz"))
 	})
 
+	It("reports a backup that fell back to the periodic snapshot as degraded", func() {
+		Expect(k8sClient.Create(ctx, &wazuhv1alpha1.WazuhBackupV5{
+			ObjectMeta: metav1.ObjectMeta{Name: "warned", Namespace: namespace},
+			Spec:       wazuhv1alpha1.WazuhBackupV5Spec{ClusterRef: wazuhv1alpha1.ClusterV5Ref{Name: "lab"}, Storage: storage},
+		})).To(Succeed())
+		run(backup, "warned")
+		job := &batchv1.Job{}
+		get("warned-g1", job)
+		finishJob(job, true, "warned-20261216-020000.tar.gz\nWARNING: global.db taken from the periodic snapshot s.gz")
+		run(backup, "warned")
+		b := &wazuhv1alpha1.WazuhBackupV5{}
+		get("warned", b)
+		Expect(b.Status.Phase).To(Equal(backupV5Completed))
+		Expect(b.Status.LastBackup.Name).To(Equal("warned-20261216-020000.tar.gz"))
+		Expect(b.Status.Message).To(ContainSubstring("periodic snapshot"))
+		degraded := meta.FindStatusCondition(b.Status.Conditions, "Degraded")
+		Expect(degraded).NotTo(BeNil())
+		Expect(degraded.Status).To(Equal(metav1.ConditionTrue))
+		Expect(meta.FindStatusCondition(b.Status.Conditions, "Ready").Reason).To(Equal("SucceededWithWarnings"))
+	})
+
 	It("schedules a backup and reports a failed run", func() {
 		Expect(k8sClient.Create(ctx, &wazuhv1alpha1.WazuhBackupV5{
 			ObjectMeta: metav1.ObjectMeta{Name: "nightly", Namespace: namespace},
@@ -178,7 +200,7 @@ var _ = Describe("WazuhBackupV5 and WazuhRestoreV5 controllers", func() {
 		Expect(rs.Status.Phase).To(Equal(wazuhv1alpha1.RestoreV5Restoring))
 		job := &batchv1.Job{}
 		get("back-restore", job)
-		Expect(job.Spec.Template.Spec.Containers[0].Command[2]).To(ContainSubstring("'nightly-*.tar.gz'"))
+		Expect(job.Spec.Template.Spec.Containers[0].Command[2]).To(ContainSubstring("'" + wazuh5.ArchiveGlob("nightly") + "'"))
 		Expect(job.Spec.Template.Spec.Containers[0].Command[2]).To(ContainSubstring("S3_PREFIX='lab/" + namespace + "'"))
 
 		finishJob(job, true, "nightly-20261216-020000.tar.gz")
