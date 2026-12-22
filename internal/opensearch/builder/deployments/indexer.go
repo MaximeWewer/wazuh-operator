@@ -182,7 +182,8 @@ func (b *IndexerStatefulSetBuilder) WithAnnotations(annotations map[string]strin
 
 // WithPodAnnotations sets pod annotations
 func (b *IndexerStatefulSetBuilder) WithPodAnnotations(annotations map[string]string) *IndexerStatefulSetBuilder {
-	b.podAnnotations = annotations
+	// A copy: the cert/config hashes added later must not leak into the CR spec.
+	b.podAnnotations = maps.Clone(annotations)
 	return b
 }
 

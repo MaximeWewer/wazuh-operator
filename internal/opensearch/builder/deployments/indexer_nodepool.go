@@ -174,7 +174,8 @@ func (b *NodePoolStatefulSetBuilder) WithAnnotations(annotations map[string]stri
 
 // WithPodAnnotations sets pod annotations
 func (b *NodePoolStatefulSetBuilder) WithPodAnnotations(annotations map[string]string) *NodePoolStatefulSetBuilder {
-	b.podAnnotations = annotations
+	// A copy: the cert/config hashes added later must not leak into the CR spec.
+	b.podAnnotations = maps.Clone(annotations)
 	return b
 }
 
