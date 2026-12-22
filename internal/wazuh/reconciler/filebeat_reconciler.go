@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -111,6 +112,13 @@ func (r *FilebeatReconciler) Reconcile(ctx context.Context, filebeat *wazuhv1.Wa
 	})
 	filebeat.Status.ClusterStatuses = newStatuses
 
+	if !allReady {
+		r.setCondition(filebeat, constants.ConditionTypeTemplateApplied, metav1.ConditionFalse, "NotApplied",
+			"Index template not yet in the manager configuration of every target cluster")
+		r.setCondition(filebeat, constants.ConditionTypePipelineApplied, metav1.ConditionFalse, "NotApplied",
+			"Ingest pipeline not yet in the manager configuration of every target cluster")
+	}
+
 	switch {
 	case anyFailed:
 		r.setCondition(filebeat, constants.ConditionTypeReconciled, metav1.ConditionFalse, "ClusterFailures",
@@ -124,9 +132,9 @@ func (r *FilebeatReconciler) Reconcile(ctx context.Context, filebeat *wazuhv1.Wa
 		r.setCondition(filebeat, constants.ConditionTypeConfigMapReady, metav1.ConditionTrue, "ConfigMapReady",
 			"All cluster ConfigMaps reconciled")
 		r.setCondition(filebeat, constants.ConditionTypeTemplateApplied, metav1.ConditionTrue, "TemplateApplied",
-			"Index templates configured")
+			"Index template in the manager configuration of every target cluster")
 		r.setCondition(filebeat, constants.ConditionTypePipelineApplied, metav1.ConditionTrue, "PipelineApplied",
-			"Ingest pipelines configured")
+			"Ingest pipeline in the manager configuration of every target cluster")
 		_ = r.updateStatus(ctx, filebeat, wazuhv1.FilebeatPhaseReady, "")
 	case anyPending:
 		_ = r.updateStatus(ctx, filebeat, wazuhv1.FilebeatPhasePending,
@@ -211,6 +219,18 @@ func (r *FilebeatReconciler) reconcileForCluster(
 		Namespace: cluster.Namespace,
 	}
 
+	// The managers read the manager ConfigMaps, which the WazuhCluster reconciler fills
+	// from the selected WazuhFilebeat: only report Ready once they carry this one.
+	if msg, err := r.managersPending(ctx, filebeat, cluster, indexTemplate, pipeline); err != nil {
+		st.Phase = wazuhv1.FilebeatPhaseFailed
+		st.Message = fmt.Sprintf("Failed to check the manager ConfigMaps: %v", err)
+		return err
+	} else if msg != "" {
+		st.Phase = wazuhv1.FilebeatPhasePending
+		st.Message = msg
+		return nil
+	}
+
 	wasReady := st.Phase == wazuhv1.FilebeatPhaseReady
 	st.Phase = wazuhv1.FilebeatPhaseReady
 	st.Message = ""
@@ -225,6 +245,44 @@ func (r *FilebeatReconciler) reconcileForCluster(
 	return nil
 }
 
+// managersPending returns why the manager ConfigMaps of the cluster do not yet carry
+// this WazuhFilebeat's template and pipeline, or "" when they all do.
+func (r *FilebeatReconciler) managersPending(
+	ctx context.Context,
+	filebeat *wazuhv1.WazuhFilebeat,
+	cluster *wazuhv1.WazuhCluster,
+	indexTemplate, pipeline string,
+) (string, error) {
+	source := filebeat.Namespace + "/" + filebeat.Name
+	found := false
+	for _, nodeType := range []string{"master", "worker"} {
+		cm := &corev1.ConfigMap{}
+		name := constants.ManagerConfigName(cluster.Name, nodeType)
+		if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: cluster.Namespace}, cm); err != nil {
+			if errors.IsNotFound(err) {
+				continue
+			}
+			return "", err
+		}
+		found = true
+		if other := cm.Annotations[constants.AnnotationFilebeatSource]; other != source {
+			if other != "" {
+				return fmt.Sprintf("WazuhCluster %s uses WazuhFilebeat %s instead", cluster.Name, other), nil
+			}
+			return fmt.Sprintf("Waiting for ConfigMap %s to pick up the configuration", name), nil
+		}
+		if cm.Annotations[constants.AnnotationFilebeatGeneration] != strconv.FormatInt(filebeat.Generation, 10) ||
+			cm.Data[constants.ConfigMapKeyWazuhTemplate] != indexTemplate ||
+			cm.Data[constants.ConfigMapKeyPipeline] != pipeline {
+			return fmt.Sprintf("Waiting for ConfigMap %s to pick up the configuration", name), nil
+		}
+	}
+	if !found {
+		return fmt.Sprintf("Waiting for the manager ConfigMaps of WazuhCluster %s", cluster.Name), nil
+	}
+	return "", nil
+}
+
 // buildFilebeatConfig generates the filebeat.yml content for a target cluster.
 func (r *FilebeatReconciler) buildFilebeatConfig(_ context.Context, filebeat *wazuhv1.WazuhFilebeat, cluster *wazuhv1.WazuhCluster) (string, error) {
 	indexerService := fmt.Sprintf("%s-indexer", cluster.Name)
@@ -233,83 +291,23 @@ func (r *FilebeatReconciler) buildFilebeatConfig(_ context.Context, filebeat *wa
 }
 
 // buildIndexTemplate generates the wazuh-template.json content.
-// Custom-template ConfigMap is loaded from the CR's own namespace.
 func (r *FilebeatReconciler) buildIndexTemplate(ctx context.Context, filebeat *wazuhv1.WazuhFilebeat) (string, string, error) {
-	if filebeat.Spec.Template != nil && filebeat.Spec.Template.CustomTemplateRef != nil {
-		ref := filebeat.Spec.Template.CustomTemplateRef
-		template, err := config.LoadCustomTemplate(ctx, r.Client, filebeat.Namespace, ref.Name, ref.Key)
-		if err != nil {
-			return "", "", err
-		}
-		if r.Recorder != nil {
-			r.Recorder.Event(filebeat, corev1.EventTypeNormal, constants.EventReasonCustomTemplateLoaded,
-				fmt.Sprintf("Custom template loaded from ConfigMap %s", ref.Name))
-		}
-		return template, "custom", nil
+	template, version, err := renderFilebeatTemplate(ctx, r.Client, filebeat)
+	if err == nil && version == "custom" && r.Recorder != nil {
+		r.Recorder.Event(filebeat, corev1.EventTypeNormal, constants.EventReasonCustomTemplateLoaded,
+			fmt.Sprintf("Custom template loaded from ConfigMap %s", filebeat.Spec.Template.CustomTemplateRef.Name))
 	}
-
-	builder := config.NewFilebeatTemplateBuilder()
-	if filebeat.Spec.Template != nil {
-		if filebeat.Spec.Template.Shards != nil {
-			builder.WithShards(*filebeat.Spec.Template.Shards)
-		}
-		if filebeat.Spec.Template.Replicas != nil {
-			builder.WithReplicas(*filebeat.Spec.Template.Replicas)
-		}
-		if filebeat.Spec.Template.RefreshInterval != "" {
-			builder.WithRefreshInterval(filebeat.Spec.Template.RefreshInterval)
-		}
-		if filebeat.Spec.Template.FieldLimit != nil {
-			builder.WithFieldLimit(*filebeat.Spec.Template.FieldLimit)
-		}
-		if filebeat.Spec.Template.AdditionalMappings != nil {
-			builder.WithAdditionalMappings(filebeat.Spec.Template.AdditionalMappings.Raw)
-		}
-	}
-
-	template, err := builder.Build()
-	if err != nil {
-		return "", "", err
-	}
-	return template, config.GetDefaultTemplateVersion(), nil
+	return template, version, err
 }
 
 // buildIngestPipeline generates the pipeline.json content.
 func (r *FilebeatReconciler) buildIngestPipeline(ctx context.Context, filebeat *wazuhv1.WazuhFilebeat) (string, string, error) {
-	if filebeat.Spec.Pipeline != nil && filebeat.Spec.Pipeline.CustomPipelineRef != nil {
-		ref := filebeat.Spec.Pipeline.CustomPipelineRef
-		pipeline, err := config.LoadCustomPipeline(ctx, r.Client, filebeat.Namespace, ref.Name, ref.Key)
-		if err != nil {
-			return "", "", err
-		}
-		if r.Recorder != nil {
-			r.Recorder.Event(filebeat, corev1.EventTypeNormal, constants.EventReasonCustomPipelineLoaded,
-				fmt.Sprintf("Custom pipeline loaded from ConfigMap %s", ref.Name))
-		}
-		return pipeline, "custom", nil
+	pipeline, version, err := renderFilebeatPipeline(ctx, r.Client, filebeat)
+	if err == nil && version == "custom" && r.Recorder != nil {
+		r.Recorder.Event(filebeat, corev1.EventTypeNormal, constants.EventReasonCustomPipelineLoaded,
+			fmt.Sprintf("Custom pipeline loaded from ConfigMap %s", filebeat.Spec.Pipeline.CustomPipelineRef.Name))
 	}
-
-	builder := config.NewFilebeatPipelineBuilder()
-	if filebeat.Spec.Pipeline != nil {
-		if filebeat.Spec.Pipeline.GeoIPEnabled != nil {
-			builder.WithGeoIPEnabled(*filebeat.Spec.Pipeline.GeoIPEnabled)
-		}
-		if filebeat.Spec.Pipeline.IndexPrefix != "" {
-			builder.WithIndexPrefix(filebeat.Spec.Pipeline.IndexPrefix)
-		}
-		if len(filebeat.Spec.Pipeline.AdditionalRemoveFields) > 0 {
-			builder.WithAdditionalRemoveFields(filebeat.Spec.Pipeline.AdditionalRemoveFields)
-		}
-		if filebeat.Spec.Pipeline.TimestampFormat != "" {
-			builder.WithTimestampFormat(filebeat.Spec.Pipeline.TimestampFormat)
-		}
-	}
-
-	pipeline, err := builder.Build()
-	if err != nil {
-		return "", "", err
-	}
-	return pipeline, config.GetDefaultPipelineVersion(), nil
+	return pipeline, version, err
 }
 
 // reconcileConfigMap creates or updates the Filebeat ConfigMap in the target cluster's namespace.

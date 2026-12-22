@@ -78,6 +78,10 @@ type baseStatefulSetBuilder[T any] struct {
 	cdbListInitFetches       []CDBListInitFetchRef
 	activeResponseConfigMaps []ActiveResponseConfigMapRef
 
+	// filebeatPipeline mounts the pipeline.json key of the manager ConfigMap over the
+	// alerts ingest pipeline of the Filebeat Wazuh module (set by a WazuhFilebeat).
+	filebeatPipeline bool
+
 	extraInitContainers           []corev1.Container
 	extraContainers               []corev1.Container
 	terminationGracePeriodSeconds *int64
@@ -409,6 +413,13 @@ func (b *baseStatefulSetBuilder[T]) WithActiveResponseHash(hash string) T {
 	return b.setPodAnnotation(constants.AnnotationActiveResponseHash, hash)
 }
 
+// WithFilebeatPipeline mounts the manager ConfigMap's pipeline.json over the Filebeat
+// Wazuh module's alerts ingest pipeline. Only set it when the ConfigMap holds that key.
+func (b *baseStatefulSetBuilder[T]) WithFilebeatPipeline(enabled bool) T {
+	b.filebeatPipeline = enabled
+	return b.self
+}
+
 // WithAgentGroupFiles sets the agent group file ConfigMaps to mount
 // Each ConfigMap contains files for a specific agent group mounted to
 // /var/ossec/etc/shared/<groupName>/<filename>
@@ -601,6 +612,15 @@ func (b *baseStatefulSetBuilder[T]) configMapMounts() []corev1.VolumeMount {
 			Name:      boundedVolumeName("wazuh-integration", ref.Name),
 			MountPath: fmt.Sprintf("%s/%s", constants.PathWazuhIntegrations, ref.FileName),
 			SubPath:   ref.FileName,
+			ReadOnly:  true,
+		})
+	}
+
+	if b.filebeatPipeline {
+		mounts = append(mounts, corev1.VolumeMount{
+			Name:      constants.VolumeNameWazuhConfigSource,
+			MountPath: constants.PathFilebeatAlertsPipeline,
+			SubPath:   constants.ConfigMapKeyPipeline,
 			ReadOnly:  true,
 		})
 	}

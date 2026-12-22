@@ -116,6 +116,14 @@ const (
 	// AnnotationConfigHash stores the hash of ConfigMap/Secret content for pod restart detection
 	AnnotationConfigHash = "wazuh.com/config-hash"
 
+	// AnnotationFilebeatSource names the WazuhFilebeat (namespace/name) whose filebeat.yml,
+	// template and pipeline a manager ConfigMap carries. Absent when the files come from
+	// the WazuhCluster spec.
+	AnnotationFilebeatSource = "wazuh.com/filebeat-source"
+
+	// AnnotationFilebeatGeneration is the generation of that WazuhFilebeat
+	AnnotationFilebeatGeneration = "wazuh.com/filebeat-generation"
+
 	// AnnotationRuleHash stores the hash of WazuhRule content for pod restart detection
 	// This triggers rolling update when custom detection rules are added, modified, or deleted
 	AnnotationRuleHash = "wazuh.com/rule-hash"

@@ -295,6 +295,10 @@ const (
 	// PathFilebeatPipeline is the path to the ingest pipeline file for Filebeat
 	PathFilebeatPipeline = "/etc/filebeat/pipeline.json"
 
+	// PathFilebeatAlertsPipeline is the ingest pipeline of the Wazuh Filebeat module's
+	// alerts fileset, as shipped in the Wazuh 4.x manager image
+	PathFilebeatAlertsPipeline = "/usr/share/filebeat/module/wazuh/alerts/ingest/pipeline.json"
+
 	// PathFilebeatCertFile is the path to Filebeat certificate
 	PathFilebeatCertFile = "/etc/ssl/certs/wazuh/filebeat.pem"
 

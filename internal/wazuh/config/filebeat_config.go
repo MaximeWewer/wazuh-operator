@@ -66,6 +66,9 @@ type FilebeatConfig struct {
 	LoggingLevel string
 	// LoggingKeepFiles is the number of log files to keep
 	LoggingKeepFiles int32
+	// OverwritePipelines makes Filebeat reload the module ingest pipelines into the
+	// indexer at startup, so a changed pipeline.json takes effect on the next restart
+	OverwritePipelines bool
 }
 
 // DefaultFilebeatConfig returns a default FilebeatConfig
@@ -191,6 +194,12 @@ func (b *FilebeatConfigBuilder) SetLoggingKeepFiles(keepFiles int32) *FilebeatCo
 	return b
 }
 
+// SetOverwritePipelines sets filebeat.overwrite_pipelines
+func (b *FilebeatConfigBuilder) SetOverwritePipelines(overwrite bool) *FilebeatConfigBuilder {
+	b.config.OverwritePipelines = overwrite
+	return b
+}
+
 // SetSSLVerificationMode sets the SSL verification mode
 func (b *FilebeatConfigBuilder) SetSSLVerificationMode(mode string) *FilebeatConfigBuilder {
 	if mode != "" {
@@ -312,6 +321,11 @@ setup.template.json.name: 'wazuh'
 # ILM (Index Lifecycle Management) is an Elasticsearch feature not supported by OpenSearch
 # Must be disabled for Wazuh Indexer (OpenSearch)
 setup.ilm.enabled: false
+{{- if .OverwritePipelines }}
+
+# Reload the module ingest pipelines at startup so pipeline.json changes reach the indexer
+filebeat.overwrite_pipelines: true
+{{- end }}
 
 output.elasticsearch:
 {{- if .SSLEnabled }}

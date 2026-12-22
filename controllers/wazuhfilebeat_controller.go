@@ -105,6 +105,11 @@ func (r *WazuhFilebeatReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 
 	log.Info("Successfully reconciled WazuhFilebeat", "name", filebeat.Name)
+	// Pending waits on the target clusters (readiness, manager ConfigMaps), which this
+	// controller does not watch.
+	if filebeat.Status.Phase == wazuhv1.FilebeatPhasePending {
+		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+	}
 	return ctrl.Result{}, nil
 }
 

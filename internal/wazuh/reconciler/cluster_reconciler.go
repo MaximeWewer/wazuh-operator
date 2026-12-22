@@ -449,36 +449,14 @@ func (r *ClusterReconciler) reconcileMasterNonBlocking(ctx context.Context, clus
 		configBuilder.WithExtraConfig(constants.ConfigMapKeyLocalInternalOptions, cluster.Spec.Manager.Master.LocalInternalOptions)
 	}
 
-	indexerService := fmt.Sprintf("%s-indexer", cluster.Name)
-	sslVerificationMode := "full"
-	if cluster.Spec.Manager != nil && cluster.Spec.Manager.FilebeatSSLVerificationMode != "" {
-		sslVerificationMode = cluster.Spec.Manager.FilebeatSSLVerificationMode
-	}
-
-	indexerUsername, indexerPassword := r.resolveIndexerCredentials(ctx, cluster)
-
-	filebeatConf, err := config.BuildFilebeatConfigWithCredentials(
-		cluster.Name,
-		cluster.Namespace,
-		indexerService,
-		sslVerificationMode,
-		indexerUsername,
-		indexerPassword,
-	)
+	filebeatFiles, err := r.buildManagerFilebeatFiles(ctx, cluster)
 	if err != nil {
-		return nil, fmt.Errorf("failed to build filebeat.yml: %w", err)
+		return nil, err
 	}
-	configBuilder.WithFilebeatConfig(filebeatConf)
-
-	// Generate wazuh-template.json for filebeat index template
-	templateBuilder := config.NewFilebeatTemplateBuilder()
-	filebeatTemplate, err := templateBuilder.Build()
-	if err != nil {
-		return nil, fmt.Errorf("failed to build wazuh-template.json: %w", err)
-	}
-	configBuilder.WithFilebeatTemplate(filebeatTemplate)
+	filebeatFiles.addTo(configBuilder)
 
 	configMap := configBuilder.Build()
+	filebeatFiles.annotate(configMap)
 	if err := controllerutil.SetControllerReference(cluster, configMap, r.Scheme); err != nil {
 		return nil, fmt.Errorf("failed to set controller reference for master configmap: %w", err)
 	}
@@ -624,6 +602,7 @@ func (r *ClusterReconciler) reconcileMasterNonBlocking(ctx context.Context, clus
 	if configHash != "" {
 		stsBuilder.WithConfigHash(configHash)
 	}
+	stsBuilder.WithFilebeatPipeline(filebeatFiles.pipeline != "")
 	if specHash != "" {
 		stsBuilder.WithSpecHash(specHash)
 	}
@@ -1151,36 +1130,14 @@ func (r *ClusterReconciler) reconcileWorkersNonBlocking(ctx context.Context, clu
 		configBuilder.WithExtraConfig(constants.ConfigMapKeyLocalInternalOptions, cluster.Spec.Manager.Workers.LocalInternalOptions)
 	}
 
-	indexerService := fmt.Sprintf("%s-indexer", cluster.Name)
-	sslVerificationMode := "full"
-	if cluster.Spec.Manager != nil && cluster.Spec.Manager.FilebeatSSLVerificationMode != "" {
-		sslVerificationMode = cluster.Spec.Manager.FilebeatSSLVerificationMode
-	}
-
-	indexerUsername, indexerPassword := r.resolveIndexerCredentials(ctx, cluster)
-
-	filebeatConf, err := config.BuildFilebeatConfigWithCredentials(
-		cluster.Name,
-		cluster.Namespace,
-		indexerService,
-		sslVerificationMode,
-		indexerUsername,
-		indexerPassword,
-	)
+	filebeatFiles, err := r.buildManagerFilebeatFiles(ctx, cluster)
 	if err != nil {
-		return nil, fmt.Errorf("failed to build filebeat.yml: %w", err)
+		return nil, err
 	}
-	configBuilder.WithFilebeatConfig(filebeatConf)
-
-	// Generate wazuh-template.json for filebeat index template
-	templateBuilder := config.NewFilebeatTemplateBuilder()
-	filebeatTemplate, err := templateBuilder.Build()
-	if err != nil {
-		return nil, fmt.Errorf("failed to build wazuh-template.json: %w", err)
-	}
-	configBuilder.WithFilebeatTemplate(filebeatTemplate)
+	filebeatFiles.addTo(configBuilder)
 
 	configMap := configBuilder.Build()
+	filebeatFiles.annotate(configMap)
 	if err := controllerutil.SetControllerReference(cluster, configMap, r.Scheme); err != nil {
 		return nil, fmt.Errorf("failed to set controller reference for worker configmap: %w", err)
 	}
@@ -1356,6 +1313,7 @@ func (r *ClusterReconciler) reconcileWorkersNonBlocking(ctx context.Context, clu
 	if configHash != "" {
 		stsBuilder.WithConfigHash(configHash)
 	}
+	stsBuilder.WithFilebeatPipeline(filebeatFiles.pipeline != "")
 	if specHash != "" {
 		stsBuilder.WithSpecHash(specHash)
 	}

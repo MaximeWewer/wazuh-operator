@@ -149,6 +149,7 @@ type agentHealthSnapshot struct {
 // +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclusters,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclusters/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclusters/finalizers,verbs=update
+// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhfilebeats,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;patch;delete
 // +kubebuilder:rbac:groups="",resources=pods/exec,verbs=create
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;patch;delete
@@ -2311,6 +2312,21 @@ func (r *WazuhClusterReconciler) findClustersForRule(ctx context.Context, obj cl
 	return requests
 }
 
+// findClustersForFilebeat emits one reconcile request per target cluster of a WazuhFilebeat.
+func (r *WazuhClusterReconciler) findClustersForFilebeat(ctx context.Context, obj client.Object) []ctrl.Request {
+	filebeat, ok := obj.(*wazuhv1.WazuhFilebeat)
+	if !ok {
+		return []ctrl.Request{}
+	}
+	requests := make([]ctrl.Request, 0, len(filebeat.Spec.ClusterRefs))
+	for _, ref := range filebeat.Spec.ClusterRefs {
+		requests = append(requests, ctrl.Request{
+			NamespacedName: types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace},
+		})
+	}
+	return requests
+}
+
 // findClustersForDecoder emits one reconcile request per target cluster of a WazuhDecoder.
 func (r *WazuhClusterReconciler) findClustersForDecoder(ctx context.Context, obj client.Object) []ctrl.Request {
 	decoder, ok := obj.(*wazuhv1.WazuhDecoder)
@@ -2524,6 +2540,13 @@ func (r *WazuhClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(
 			&wazuhv1.WazuhDecoder{},
 			handler.EnqueueRequestsFromMapFunc(r.findClustersForDecoder),
+			builder.WithPredicates(contentChangedPredicate()),
+		).
+		// Watch WazuhFilebeat CRs - the manager ConfigMaps carry its filebeat.yml,
+		// index template and ingest pipeline, so a change (or its deletion) rolls the managers.
+		Watches(
+			&wazuhv1.WazuhFilebeat{},
+			handler.EnqueueRequestsFromMapFunc(r.findClustersForFilebeat),
 			builder.WithPredicates(contentChangedPredicate()),
 		).
 		// Watch WazuhAgentGroup CRs - reconcile WazuhCluster when agent group spec changes
