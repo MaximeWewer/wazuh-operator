@@ -290,3 +290,25 @@ func TestContainsAllAndWithoutRestartedAt(t *testing.T) {
 		t.Fatal("the input map was modified")
 	}
 }
+
+func TestStartupProbeLeftOutOfTemplateHash(t *testing.T) {
+	tmpl := func(probe *corev1.Probe) *corev1.PodTemplateSpec {
+		return &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: "i", StartupProbe: probe}}}}
+	}
+	without, err := StampPodTemplateHashWithoutStartupProbes(tmpl(nil), "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, _ := StampPodTemplateHash(tmpl(nil), "h")
+	if without != plain {
+		t.Fatalf("a template without startup probe hashes differently: %s != %s", without, plain)
+	}
+	probed := tmpl(&corev1.Probe{FailureThreshold: 60})
+	with, _ := StampPodTemplateHashWithoutStartupProbes(probed, "h")
+	if with != plain {
+		t.Fatal("adding a startup probe changes the hash")
+	}
+	if probed.Spec.Containers[0].StartupProbe == nil {
+		t.Fatal("the probe was removed from the template")
+	}
+}

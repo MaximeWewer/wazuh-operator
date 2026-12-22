@@ -681,7 +681,7 @@ func (r *DashboardReconciler) reconcileDeploymentWithCertHash(ctx context.Contex
 
 	// Hash the rendered pod template so any drift the CR-input spec hash misses
 	// (operator-internal derived template values) still rolls out.
-	templateHash, hashErr := patch.StampPodTemplateHash(&deployment.Spec.Template, constants.AnnotationPodTemplateHash)
+	templateHash, hashErr := patch.StampPodTemplateHashWithoutStartupProbes(&deployment.Spec.Template, constants.AnnotationPodTemplateHash)
 	if hashErr != nil {
 		return fmt.Errorf("failed to compute dashboard pod template hash: %w", hashErr)
 	}
@@ -1251,7 +1251,7 @@ func (r *DashboardReconciler) reconcileDeploymentNonBlocking(ctx context.Context
 	deployment := deployBuilder.Build()
 
 	// Hash the rendered pod template so non-CR template drift still rolls out.
-	templateHash, hashErr := patch.StampPodTemplateHash(&deployment.Spec.Template, constants.AnnotationPodTemplateHash)
+	templateHash, hashErr := patch.StampPodTemplateHashWithoutStartupProbes(&deployment.Spec.Template, constants.AnnotationPodTemplateHash)
 	if hashErr != nil {
 		return nil, fmt.Errorf("failed to compute dashboard pod template hash: %w", hashErr)
 	}

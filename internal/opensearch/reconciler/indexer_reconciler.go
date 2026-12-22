@@ -856,7 +856,7 @@ func (r *IndexerReconciler) reconcileStatefulSetWithCertHash(ctx context.Context
 	// checks below don't cover - image tag, init-container plugin version, env,
 	// resources - still rolls out. Without it a versions-table bump rebuilds the
 	// StatefulSet but never updates it, leaving the live init container stale.
-	templateHash, hashErr := patch.StampPodTemplateHash(&sts.Spec.Template, constants.AnnotationPodTemplateHash)
+	templateHash, hashErr := patch.StampPodTemplateHashWithoutStartupProbes(&sts.Spec.Template, constants.AnnotationPodTemplateHash)
 	if hashErr != nil {
 		return fmt.Errorf("failed to compute indexer pod template hash: %w", hashErr)
 	}
@@ -1448,7 +1448,7 @@ func (r *IndexerReconciler) reconcileStatefulSetNonBlocking(ctx context.Context,
 	// operator makes to the generated template (init-container resources, probes, plugin
 	// version...) carry no spec-hash change and would otherwise never reach an existing
 	// indexer.
-	templateHash, hashErr := patch.StampPodTemplateHash(&sts.Spec.Template, constants.AnnotationPodTemplateHash)
+	templateHash, hashErr := patch.StampPodTemplateHashWithoutStartupProbes(&sts.Spec.Template, constants.AnnotationPodTemplateHash)
 	if hashErr != nil {
 		return nil, fmt.Errorf("failed to compute indexer pod template hash: %w", hashErr)
 	}
@@ -2777,7 +2777,7 @@ func (r *IndexerReconciler) reconcileNodePoolStatefulSet(
 	// annotation checks below don't cover - image tag, init-container plugin
 	// version (TARGET_VERSION), env, resources - still rolls out. Without this a
 	// versions-table bump rebuilds the StatefulSet but never updates it.
-	npTemplateHash, hashErr := patch.StampPodTemplateHash(&sts.Spec.Template, constants.AnnotationPodTemplateHash)
+	npTemplateHash, hashErr := patch.StampPodTemplateHashWithoutStartupProbes(&sts.Spec.Template, constants.AnnotationPodTemplateHash)
 	if hashErr != nil {
 		return fmt.Errorf("failed to compute nodePool %s pod template hash: %w", pool.Name, hashErr)
 	}

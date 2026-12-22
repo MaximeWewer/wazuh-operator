@@ -248,6 +248,25 @@ func StampPodTemplateHash(tmpl *corev1.PodTemplateSpec, annoKey string) (string,
 	return h, nil
 }
 
+// StampPodTemplateHashWithoutStartupProbes is StampPodTemplateHash with the startup
+// probes left out of the hash: adding one to a workload that had none must not restart
+// its running pods on an operator upgrade. The probe reaches them with the next change.
+func StampPodTemplateHashWithoutStartupProbes(tmpl *corev1.PodTemplateSpec, annoKey string) (string, error) {
+	spec := tmpl.Spec.DeepCopy()
+	for i := range spec.Containers {
+		spec.Containers[i].StartupProbe = nil
+	}
+	h, err := ComputeSpecHash(spec)
+	if err != nil {
+		return "", err
+	}
+	if tmpl.Annotations == nil {
+		tmpl.Annotations = map[string]string{}
+	}
+	tmpl.Annotations[annoKey] = h
+	return h, nil
+}
+
 // PodTemplateHashChanged reports whether the stored pod-template hash on found
 // differs from desiredHash. A nil/absent annotation counts as changed so a
 // freshly-adopted object (no stamp yet) gets reconciled once.
