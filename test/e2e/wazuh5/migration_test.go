@@ -162,10 +162,18 @@ var _ = Describe("4.14 to 5.0", Ordered, Label("migration"), func() {
 	})
 
 	It("upgrades the operator without restarting a 4.14 pod", func() {
-		var err error
-		podsV4, err = podIdentities(ns4, selectorV4)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(len(podsV4)).To(BeNumerically(">=", 3), "indexer, master and dashboard: %v", podsV4)
+		// The released operator may still be rolling a 4.14 workload: take the snapshot once
+		// the pods have stayed the same for a minute.
+		Eventually(func(g Gomega) {
+			before, err := podIdentities(ns4, selectorV4)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(before).To(HaveLen(3), "indexer, master and dashboard only")
+			time.Sleep(time.Minute)
+			after, err := podIdentities(ns4, selectorV4)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(after).To(Equal(before))
+			podsV4 = after
+		}, 15*time.Minute, time.Second).Should(Succeed())
 		installOperator(currentManifest)
 		Consistently(func() (map[string]string, error) { return podIdentities(ns4, selectorV4) }, 3*time.Minute, 10*time.Second).Should(Equal(podsV4))
 		for _, s := range []string{"old-indexer", "old-manager-master"} {
