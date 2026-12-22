@@ -300,12 +300,16 @@ data:
 ## How It Works
 
 1. **You create a WazuhFilebeat CR** with your Filebeat configuration.
-2. **The operator generates a ConfigMap** in each target cluster's namespace, with:
-   - `filebeat.yml`: Filebeat configuration
-   - `wazuh-template.json`: index template for OpenSearch
-   - `pipeline.json`: ingest pipeline definition
-3. **The manager pods mount the ConfigMap**: the WazuhCluster reconciler mounts it for you.
-4. **Changes roll the managers**: a change to the WazuhFilebeat updates the ConfigMap hash annotation, which triggers a rolling update.
+2. **The WazuhCluster reconciler puts it in the manager ConfigMaps** (`<cluster>-manager-master-config` and `<cluster>-manager-worker-config`), in place of the files it derives from the WazuhCluster spec:
+   - `filebeat.yml`: Filebeat configuration, with the cluster's indexer credentials and `filebeat.overwrite_pipelines: true`
+   - `wazuh-template.json`: index template, which Filebeat loads into the indexer at startup
+   - `pipeline.json`: ingest pipeline, mounted over the alerts pipeline of the Filebeat Wazuh module (`/usr/share/filebeat/module/wazuh/alerts/ingest/pipeline.json`); Filebeat loads it into the indexer at startup. The archives pipeline is not changed.
+3. **Changes roll the managers**: a change to the WazuhFilebeat changes the config hash of the manager pods, which triggers a rolling update. Deleting it restores the spec-derived files and rolls the managers again.
+4. **Status**: a cluster reaches `Ready`, with `TemplateApplied` and `PipelineApplied` true, once its manager ConfigMaps carry this WazuhFilebeat. The operator also writes a `<cluster>-filebeat-config` ConfigMap with the rendered files for reference; the pods do not mount it.
+
+Only one WazuhFilebeat applies per WazuhCluster: when several target the same cluster, the oldest wins, the cluster gets a Warning event, and the others stay `Pending`.
+
+The managers always ship to the cluster's own indexer, with the cluster's credentials and certificates: `output` and the secret references of `ssl` are not applied.
 
 ## Monitoring Status
 
