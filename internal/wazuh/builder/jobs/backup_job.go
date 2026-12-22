@@ -270,13 +270,38 @@ fi
 
 echo "Using manager pod: ${MANAGER_POD}"
 
-# Create backup archive on the manager pod
+# Create backup archive on the manager pod. Missing paths are skipped with a
+# warning; tar exit 1 (files changed while read) is a warning, >1 is fatal.
 echo "Creating backup archive on manager pod..."
-kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- sh -c "cd /var/ossec && tar -czf /tmp/${ARCHIVE_NAME} %s 2>/dev/null || true"
+kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- sh -c "
+cd /var/ossec || exit 1
+set --
+for p in %s; do
+  if [ -e \"\$p\" ]; then set -- \"\$@\" \"\$p\"; else echo \"WARNING: \$p not found, skipped\" >&2; fi
+done
+if [ \$# -eq 0 ]; then echo 'ERROR: none of the backup paths exist' >&2; exit 1; fi
+rc=0
+tar -czf /tmp/${ARCHIVE_NAME} \"\$@\" || rc=\$?
+if [ \$rc -gt 1 ]; then echo \"ERROR: tar failed with exit code \$rc\" >&2; exit \$rc; fi
+if [ \$rc -eq 1 ]; then echo 'WARNING: some files changed while being archived' >&2; fi
+exit 0
+"
 
 # Copy backup from pod to local temp
 echo "Copying backup archive from pod..."
 kubectl cp ${NAMESPACE}/${MANAGER_POD}:/tmp/${ARCHIVE_NAME} ${TEMP_DIR}/${ARCHIVE_NAME} -c wazuh-manager
+
+# Refuse to upload an unreadable or empty archive
+if ! tar -tzf ${TEMP_DIR}/${ARCHIVE_NAME} > ${TEMP_DIR}/entries; then
+    echo "ERROR: backup archive is corrupt or unreadable"
+    exit 1
+fi
+ENTRIES=$(wc -l < ${TEMP_DIR}/entries)
+if [ "$ENTRIES" -eq 0 ]; then
+    echo "ERROR: backup archive is empty"
+    exit 1
+fi
+echo "Archive entries: ${ENTRIES}"
 
 # Get backup size
 BACKUP_SIZE=$(ls -lh ${TEMP_DIR}/${ARCHIVE_NAME} | awk '{print $5}')

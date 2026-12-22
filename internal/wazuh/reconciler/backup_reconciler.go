@@ -147,11 +147,14 @@ func (r *BackupReconciler) Reconcile(ctx context.Context, backup *wazuhv1.WazuhB
 		}
 	}
 
-	// Update status
-	phase := wazuhv1.BackupPhaseActive
-	message := "Backup scheduled"
-	if !backup.IsScheduled() {
-		message = "One-shot backup job created"
+	// Update status from the outcome of the backup Jobs
+	backupJobs, err := r.backupJobs(ctx, backup, builder)
+	if err != nil {
+		return fmt.Errorf("failed to list backup Jobs: %w", err)
+	}
+	phase, message, last := backupStatusFromJobs(backup.IsScheduled(), backupJobs)
+	if last != nil {
+		backup.Status.LastBackup = last
 	}
 	if backup.Spec.Suspend {
 		phase = wazuhv1.BackupPhaseSuspended
@@ -280,29 +283,85 @@ func (r *BackupReconciler) reconcileJob(ctx context.Context, backup *wazuhv1.Waz
 		return err
 	}
 
-	// Job already exists - check its status
+	// Job already exists: its outcome is read by syncJobStatus
 	backup.Status.JobName = existing.Name
 
-	// Update backup status based on job status
-	if existing.Status.Succeeded > 0 {
-		// Job completed successfully
-		now := metav1.Now()
-		backup.Status.LastBackup = &wazuhv1.BackupInfo{
-			Time:    now,
-			Status:  constants.BackupStatusSuccess,
-			Message: "Backup completed successfully",
+	return nil
+}
+
+// backupJobs returns the Jobs running this backup: the one-shot Job, or the
+// Jobs spawned by the backup CronJob (found by owner reference).
+func (r *BackupReconciler) backupJobs(ctx context.Context, backup *wazuhv1.WazuhBackup, builder *jobs.BackupJobBuilder) ([]batchv1.Job, error) {
+	if !backup.IsScheduled() {
+		job := &batchv1.Job{}
+		err := r.Get(ctx, types.NamespacedName{Name: builder.BuildJob().Name, Namespace: backup.Namespace}, job)
+		if errors.IsNotFound(err) {
+			return nil, nil
 		}
-	} else if existing.Status.Failed > 0 {
-		// Job failed
-		now := metav1.Now()
-		backup.Status.LastBackup = &wazuhv1.BackupInfo{
-			Time:    now,
-			Status:  constants.BackupStatusFailed,
-			Message: "Backup job failed",
+		if err != nil {
+			return nil, err
 		}
+		return []batchv1.Job{*job}, nil
 	}
 
-	return nil
+	cronJobName := builder.BuildCronJob().Name
+	list := &batchv1.JobList{}
+	if err := r.List(ctx, list, client.InNamespace(backup.Namespace)); err != nil {
+		return nil, err
+	}
+	var owned []batchv1.Job
+	for _, job := range list.Items {
+		for _, ref := range job.OwnerReferences {
+			if ref.Kind == "CronJob" && ref.Name == cronJobName {
+				owned = append(owned, job)
+				break
+			}
+		}
+	}
+	return owned, nil
+}
+
+// backupStatusFromJobs derives the phase, message and last backup from the
+// JobComplete/JobFailed conditions of the backup Jobs. last is nil when no
+// Job has finished yet.
+func backupStatusFromJobs(scheduled bool, backupJobs []batchv1.Job) (wazuhv1.BackupPhase, string, *wazuhv1.BackupInfo) {
+	sortJobsNewestFirst(backupJobs)
+
+	var last *wazuhv1.BackupInfo
+	for i := range backupJobs {
+		o := outcomeOfJob(&backupJobs[i])
+		if !o.finished {
+			continue
+		}
+		last = &wazuhv1.BackupInfo{Time: o.time, Duration: o.duration}
+		if o.succeeded {
+			last.Status = constants.BackupStatusSuccess
+			last.Message = "Backup completed successfully"
+		} else {
+			last.Status = constants.BackupStatusFailed
+			last.Message = fmt.Sprintf("Backup job %s failed: %s", backupJobs[i].Name, o.message)
+		}
+		break
+	}
+	running := len(backupJobs) > 0 && !outcomeOfJob(&backupJobs[0]).finished
+
+	if last != nil && last.Status == constants.BackupStatusFailed && !running {
+		return wazuhv1.BackupPhaseFailed, last.Message, last
+	}
+	if scheduled {
+		if running {
+			return wazuhv1.BackupPhaseActive, "Backup scheduled (run in progress)", last
+		}
+		return wazuhv1.BackupPhaseActive, "Backup scheduled", last
+	}
+	switch {
+	case running:
+		return wazuhv1.BackupPhasePending, "Backup job running", last
+	case last != nil:
+		return wazuhv1.BackupPhaseActive, last.Message, last
+	default:
+		return wazuhv1.BackupPhasePending, "One-shot backup job created", nil
+	}
 }
 
 // createOrUpdate creates or updates a resource
