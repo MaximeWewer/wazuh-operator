@@ -17,6 +17,9 @@ limitations under the License.
 package deployments
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -183,5 +186,120 @@ func TestBoundedVolumeName(t *testing.T) {
 	}
 	if k1 == k3 || len(k3) > 63 {
 		t.Errorf("collision or too long: %q vs %q", k1, k3)
+	}
+}
+
+// migrationScript returns the migrate-data script with its /wazuh-data and /migrate mount
+// points moved under root, so it can run against a temporary directory.
+func migrationScript(t *testing.T, root string) string {
+	t.Helper()
+	sts := NewWorkerStatefulSetBuilder("cluster", "ns").
+		WithVolumeClaims([]ManagerVolumeClaimRef{{Path: constants.PathWazuhLogs, Size: "20Gi"}}).Build()
+	mig, mi := findInit(sts, constants.InitContainerNameMigrateData)
+	if mi < 0 {
+		t.Fatal("missing migrate-data init container")
+	}
+	script := mig.Command[len(mig.Command)-1]
+	script = strings.ReplaceAll(script, `"/wazuh-data/`, `"`+root+`/wazuh-data/`)
+	return strings.ReplaceAll(script, `"/migrate/`, `"`+root+`/migrate/`)
+}
+
+func TestMigrationScript_Content(t *testing.T) {
+	script := migrationScript(t, "")
+	for _, want := range []string{"set -eu", "lost+found", `cp -a "$SRC/." "$DST/"` + "\n", ".migrating", `touch "$DST/.migrated"`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("migrate script missing %q:\n%s", want, script)
+		}
+	}
+	if strings.Contains(script, "cp -a \"$SRC/.\" \"$DST/\" 2>/dev/null || true") {
+		t.Error("migrate script must not swallow copy errors")
+	}
+	if strings.Index(script, "cp -a") > strings.Index(script, `touch "$DST/.migrated"`) {
+		t.Error(".migrated must be written after the copy")
+	}
+}
+
+func runMigration(t *testing.T, root string) error {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", migrationScript(t, root))
+	out, err := cmd.CombinedOutput()
+	t.Logf("migrate-data output:\n%s", out)
+	return err
+}
+
+func TestMigrationScript_CopiesIntoVolumeWithLostFound(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+	root := t.TempDir()
+	src := filepath.Join(root, "wazuh-data", "wazuh", "logs")
+	dst := filepath.Join(root, "migrate", "wazuh-data-logs")
+	for _, d := range []string{src, filepath.Join(dst, "lost+found")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(src, "ossec.log"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runMigration(t, root); err != nil {
+		t.Fatalf("migration failed: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, "ossec.log")); err != nil || string(b) != "data" {
+		t.Errorf("ossec.log not copied: %q, %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, ".migrated")); err != nil {
+		t.Errorf(".migrated not written: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, ".migrating")); err == nil {
+		t.Error(".migrating left behind after a successful copy")
+	}
+}
+
+func TestMigrationScript_FailedCopyFailsAndRetries(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root can read the unreadable file")
+	}
+	root := t.TempDir()
+	src := filepath.Join(root, "wazuh-data", "wazuh", "logs")
+	dst := filepath.Join(root, "migrate", "wazuh-data-logs")
+	for _, d := range []string{src, dst} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"a.log", "b.log"} {
+		if err := os.WriteFile(filepath.Join(src, f), []byte(f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unreadable := filepath.Join(src, "b.log")
+	if err := os.Chmod(unreadable, 0o000); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runMigration(t, root); err == nil {
+		t.Fatal("migration must fail when the copy fails")
+	}
+	if _, err := os.Stat(filepath.Join(dst, ".migrated")); err == nil {
+		t.Fatal(".migrated written after a failed copy")
+	}
+
+	// The retry copies again over the partial copy and completes.
+	if err := os.Chmod(unreadable, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runMigration(t, root); err != nil {
+		t.Fatalf("retry failed: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, "b.log")); err != nil || string(b) != "b.log" {
+		t.Errorf("b.log not copied on retry: %q, %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, ".migrated")); err != nil {
+		t.Errorf(".migrated not written on retry: %v", err)
 	}
 }

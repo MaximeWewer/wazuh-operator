@@ -1385,15 +1385,32 @@ func (b *baseStatefulSetBuilder[T]) applyVolumeClaimMounts(base []corev1.VolumeM
 
 // buildMigrationInitContainer copies existing data from the old wazuh-data subdirectories
 // into freshly-introduced split PVCs, exactly once (idempotent via a .migrated marker and an
-// emptiness guard). The source in wazuh-data is never deleted. Returns false when no split
-// volume is declared.
+// emptiness guard that ignores lost+found). A failed copy fails the init container. The
+// source in wazuh-data is never deleted. Returns false when no split volume is declared.
 func (b *baseStatefulSetBuilder[T]) buildMigrationInitContainer() (corev1.Container, bool) {
 	if len(b.volumeClaims) == 0 {
 		return corev1.Container{}, false
 	}
 	mounts := []corev1.VolumeMount{{Name: constants.VolumeNameWazuhData, MountPath: "/wazuh-data"}}
 	var sb strings.Builder
-	sb.WriteString("set -eu\n")
+	// dst_empty: a new volume is empty when it holds nothing but lost+found (fresh ext4
+	// disk), or when it carries the .migrating marker of an interrupted copy (copied again).
+	// A copy failure exits non-zero (set -e) before .migrated is written, so the pod never
+	// starts on a partial or empty volume.
+	sb.WriteString(`set -eu
+dst_empty() {
+  if [ -e "$1/.migrating" ]; then
+    return 0
+  fi
+  for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    if [ ! -e "$f" ] || [ "$f" = "$1/lost+found" ]; then
+      continue
+    fi
+    return 1
+  done
+  return 0
+}
+`)
 	for _, vc := range sortedVolumeClaims(b.volumeClaims) {
 		vol := SplitVolumeName(vc.Path)
 		src := "/wazuh-data/" + oldSubPathForPath(vc.Path)
@@ -1402,9 +1419,11 @@ func (b *baseStatefulSetBuilder[T]) buildMigrationInitContainer() (corev1.Contai
 		fmt.Fprintf(&sb, `
 DST=%q; SRC=%q
 if [ ! -f "$DST/.migrated" ]; then
-  if [ -d "$SRC" ] && [ -z "$(ls -A "$DST" 2>/dev/null)" ]; then
+  if [ -d "$SRC" ] && dst_empty "$DST"; then
     echo "migrate-data: copying $SRC -> $DST"
-    cp -a "$SRC/." "$DST/" 2>/dev/null || true
+    touch "$DST/.migrating"
+    cp -a "$SRC/." "$DST/"
+    rm -f "$DST/.migrating"
   fi
   chown -R 999:999 "$DST" || true
   touch "$DST/.migrated"
