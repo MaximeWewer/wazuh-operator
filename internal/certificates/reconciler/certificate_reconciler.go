@@ -262,7 +262,6 @@ func (r *CertificateReconciler) ReconcileWithHashes(ctx context.Context, cluster
 			result.IndexerCertHash = existingResult.IndexerCertHash
 			result.ManagerMasterCertHash = existingResult.ManagerMasterCertHash
 			result.ManagerWorkerCertHash = existingResult.ManagerWorkerCertHash
-			result.FilebeatCertHash = existingResult.FilebeatCertHash
 			result.AdminCertHash = existingResult.AdminCertHash
 			result.CACertHash = existingResult.CACertHash
 		}

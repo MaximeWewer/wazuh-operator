@@ -502,134 +502,18 @@ func TestShouldForceAPIReload(t *testing.T) {
 	}
 }
 
-func TestHotReloadWithFallbackResult_Fields(t *testing.T) {
-	result := HotReloadWithFallbackResult{
-		HotReloadResult: &HotReloadResult{
-			Supported:       true,
-			RequiresAPICall: true,
-			TotalPods:       3,
-			SuccessfulPods:  1,
-		},
-		FallbackTriggered: true,
-		FallbackReason:    "hot reload partially failed: 1/3 pods succeeded",
-		RollingRestartResult: &RollingRestartResult{
-			Triggered: true,
-			Component: "indexer",
-		},
-		FinalSuccess: true,
-		Strategy:     "rolling-restart",
-	}
-
-	if !result.FallbackTriggered {
-		t.Error("Expected FallbackTriggered to be true")
-	}
-
-	if result.Strategy != "rolling-restart" {
-		t.Errorf("Expected Strategy 'rolling-restart', got %s", result.Strategy)
-	}
-
-	if !result.FinalSuccess {
-		t.Error("Expected FinalSuccess to be true")
-	}
-
-	if result.FallbackReason == "" {
-		t.Error("Expected FallbackReason to be set")
-	}
-}
-
-func TestTriggerCertificateHotReloadWithFallback_NotSupported(t *testing.T) {
+func TestCertificateTimings_Propagation(t *testing.T) {
+	// Verify the propagation timeout is set correctly
 	scheme := runtime.NewScheme()
 	_ = wazuhv1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
 
-	cluster := &wazuhv1.WazuhCluster{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster",
-			Namespace: "default",
-		},
-		Spec: wazuhv1.WazuhClusterSpec{
-			Version: "4.7.0", // Version that doesn't support hot reload
-			TLS: &wazuhv1.TLSConfig{
-				Enabled: new(true),
-				HotReload: &wazuhv1.HotReloadConfig{
-					Enabled: new(true),
-				},
-			},
-		},
-	}
-
 	client := fake.NewClientBuilder().WithScheme(scheme).Build()
-	recorder := record.NewFakeRecorder(10)
 
 	reconciler := NewCertificateReconciler(client, scheme).
-		WithEventRecorder(recorder)
+		WithPropagationTimeout(60 * time.Second) // Custom timeout
 
-	ctx := context.Background()
-	result := reconciler.TriggerCertificateHotReloadWithFallback(ctx, cluster, constants.CertTypeNode)
-
-	// Hot reload not supported, should trigger fallback
-	if result.HotReloadResult == nil {
-		t.Fatal("Expected HotReloadResult to be set")
-	}
-
-	if result.HotReloadResult.Supported {
-		t.Error("Expected hot reload to not be supported for version 4.7.0")
-	}
-
-	// Fallback should have been considered
-	if result.FallbackReason == "" {
-		t.Error("Expected FallbackReason to be set when hot reload not supported")
-	}
-}
-
-func TestTriggerCertificateHotReloadWithFallback_AutomaticSuccess(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = wazuhv1.AddToScheme(scheme)
-	_ = corev1.AddToScheme(scheme)
-
-	cluster := &wazuhv1.WazuhCluster{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster",
-			Namespace: "default",
-		},
-		Spec: wazuhv1.WazuhClusterSpec{
-			Version: "4.14.0", // Version with automatic hot reload
-			TLS: &wazuhv1.TLSConfig{
-				Enabled: new(true),
-				HotReload: &wazuhv1.HotReloadConfig{
-					Enabled: new(true),
-				},
-			},
-		},
-	}
-
-	client := fake.NewClientBuilder().WithScheme(scheme).Build()
-	recorder := record.NewFakeRecorder(10)
-
-	reconciler := NewCertificateReconciler(client, scheme).
-		WithEventRecorder(recorder)
-
-	ctx := context.Background()
-	result := reconciler.TriggerCertificateHotReloadWithFallback(ctx, cluster, constants.CertTypeNode)
-
-	// Hot reload should succeed (automatic mode)
-	if result.HotReloadResult == nil {
-		t.Fatal("Expected HotReloadResult to be set")
-	}
-
-	if !result.HotReloadResult.Supported {
-		t.Error("Expected hot reload to be supported for version 4.14.0")
-	}
-
-	if result.FallbackTriggered {
-		t.Error("Expected no fallback for automatic hot reload success")
-	}
-
-	if result.Strategy != "hot-reload" {
-		t.Errorf("Expected Strategy 'hot-reload', got %s", result.Strategy)
-	}
-
-	if !result.FinalSuccess {
-		t.Error("Expected FinalSuccess to be true")
+	if reconciler.PropagationTimeout != 60*time.Second {
+		t.Errorf("Expected propagation timeout of 60s, got %v", reconciler.PropagationTimeout)
 	}
 }

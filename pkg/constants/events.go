@@ -119,10 +119,6 @@ const (
 	// (e.g., automatic reload for version 4.12+)
 	EventReasonCertificateHotReloadSkipped = "CertificateHotReloadSkipped"
 
-	// EventReasonCertificateHotReloadFallback indicates fallback to rolling restart was triggered
-	// because hot reload failed
-	EventReasonCertificateHotReloadFallback = "CertificateHotReloadFallback"
-
 	// EventReasonIndexerCertificateRollout indicates indexer pods run an outdated certificate
 	// and their StatefulSet is rolled
 	EventReasonIndexerCertificateRollout = "IndexerCertificateRollout"

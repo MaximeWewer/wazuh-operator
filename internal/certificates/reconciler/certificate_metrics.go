@@ -44,8 +44,6 @@ type CertHashResult struct {
 	ManagerMasterCertHash string
 	// ManagerWorkerCertHash is the hash of the manager worker certificate secret
 	ManagerWorkerCertHash string
-	// FilebeatCertHash is the hash of the filebeat certificate secret
-	FilebeatCertHash string
 	// AdminCertHash is the hash of the admin certificate secret
 	AdminCertHash string
 	// CACertHash is the hash of the CA certificate secret
@@ -114,12 +112,6 @@ func (r *CertificateReconciler) collectCertHashes(ctx context.Context, cluster *
 	result.ManagerWorkerCertHash, err = getSecretHash(constants.ManagerWorkerCertsName(cluster.Name))
 	if err != nil {
 		return result, fmt.Errorf("failed to get manager worker secret hash: %w", err)
-	}
-
-	// Filebeat hash
-	result.FilebeatCertHash, err = getSecretHash(constants.FilebeatCertsName(cluster.Name))
-	if err != nil {
-		return result, fmt.Errorf("failed to get filebeat secret hash: %w", err)
 	}
 
 	// Admin hash
