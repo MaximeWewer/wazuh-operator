@@ -1357,6 +1357,9 @@ func (r *WazuhClusterReconciler) updateStatus(ctx context.Context, cluster *wazu
 		// Copy rolling restart status from working cluster
 		latestCluster.Status.RollingRestart = cluster.Status.RollingRestart
 
+		// Copy volume expansion progress set by the indexer and manager reconcilers
+		latestCluster.Status.VolumeExpansion = cluster.Status.VolumeExpansion
+
 		// Report the indexer cluster health as the Degraded condition.
 		indexerHealth := r.IndexerReconciler.LastClusterHealth(cluster)
 		indexerRed := indexerHealth == "red"
