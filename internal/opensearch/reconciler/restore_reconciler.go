@@ -19,6 +19,11 @@ package reconciler
 import (
 	"context"
 	"fmt"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
 
 	"go.opentelemetry.io/otel/attribute"
 	corev1 "k8s.io/api/core/v1"
@@ -51,6 +56,10 @@ type RestoreReconciler struct {
 	Scheme        *runtime.Scheme
 	Recorder      record.EventRecorder
 	ClientFactory *security.OpenSearchClientFactory
+
+	// probeFailures counts consecutive failed progress checks per restore.
+	probeMu       sync.Mutex
+	probeFailures map[types.UID]int
 }
 
 // NewRestoreReconciler creates a new RestoreReconciler
@@ -182,24 +191,23 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, restore *wazuhv1.Open
 			}
 		}
 
-		// Execute restore
-		result, err := snapshotsAPI.RestoreSnapshot(ctx, restore.Spec.Repository, restore.Spec.Snapshot, opts)
+		expected, err := r.expectedIndices(ctx, restore, snapshotsAPI)
 		if err != nil {
+			return r.updateStatus(ctx, restore, wazuhv1.OpenSearchRestorePhaseFailed, err.Error())
+		}
+
+		// Execute restore (asynchronous: OpenSearch answers {"accepted":true})
+		if _, err := snapshotsAPI.RestoreSnapshot(ctx, restore.Spec.Repository, restore.Spec.Snapshot, opts); err != nil {
 			r.recordEvent(restore, corev1.EventTypeWarning, "SyncFailed", fmt.Sprintf("Failed to restore snapshot: %v", err))
 			return r.updateStatus(ctx, restore, wazuhv1.OpenSearchRestorePhaseFailed, fmt.Sprintf("Failed to restore snapshot: %v", err))
 		}
 
-		// Update status with initial result
-		if result != nil {
-			restore.Status.RestoredIndices = result.Snapshot.Indices
-			restore.Status.Shards = &wazuhv1.ShardStats{
-				Total:      int32(result.Snapshot.Shards.Total),
-				Successful: int32(result.Snapshot.Shards.Successful),
-				Failed:     int32(result.Snapshot.Shards.Failed),
-			}
+		restore.Status.RestoredIndices = expected
+		restore.Status.Shards = &wazuhv1.ShardStats{}
+		log.Info("Restore accepted", "indices", expected)
+		if err := r.updateStatus(ctx, restore, wazuhv1.OpenSearchRestorePhaseInProgress, "Restore accepted, waiting for shard recovery"); err != nil {
+			return err
 		}
-
-		log.Info("Restore initiated", "indices", restore.Status.RestoredIndices)
 	}
 
 	// Monitor restore progress
@@ -213,70 +221,242 @@ func (r *RestoreReconciler) recordEvent(restore *wazuhv1.OpenSearchRestore, even
 	}
 }
 
-// monitorRestoreProgress monitors the restore operation progress
+// maxRestoreProbeFailures is how many consecutive polls may fail to read
+// the restored shards (API error or indices still missing) before the restore
+// is reported Failed.
+const maxRestoreProbeFailures = 10
+
+// expectedIndices returns the indices the restore creates: the snapshot
+// indices matching spec.indices, renamed with renamePattern/renameReplacement.
+func (r *RestoreReconciler) expectedIndices(ctx context.Context, restore *wazuhv1.OpenSearchRestore, snapshotsAPI *api.SnapshotsAPI) ([]string, error) {
+	snapshot, err := snapshotsAPI.GetSnapshot(ctx, restore.Spec.Repository, restore.Spec.Snapshot)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read snapshot: %w", err)
+	}
+	if snapshot == nil {
+		return nil, fmt.Errorf("snapshot '%s' not found in repository '%s'", restore.Spec.Snapshot, restore.Spec.Repository)
+	}
+	return expectedRestoredIndices(snapshot.Indices, restore.Spec.Indices, restore.Spec.RenamePattern, restore.Spec.RenameReplacement)
+}
+
+// expectedRestoredIndices mirrors the OpenSearch restore index selection:
+// comma-separated patterns with "*" wildcards and "-" exclusions (empty means
+// all), then the optional rename (Java-style "$1" group references).
+func expectedRestoredIndices(snapshotIndices, patterns []string, renamePattern, renameReplacement string) ([]string, error) {
+	var terms []string
+	for _, p := range patterns {
+		for t := range strings.SplitSeq(p, ",") {
+			if t = strings.TrimSpace(t); t != "" && t != "_all" {
+				terms = append(terms, t)
+			}
+		}
+	}
+
+	var rename *regexp.Regexp
+	if renamePattern != "" {
+		re, err := regexp.Compile(renamePattern)
+		if err != nil {
+			return nil, fmt.Errorf("invalid renamePattern: %w", err)
+		}
+		rename = re
+	}
+	replacement := javaGroupRef.ReplaceAllString(renameReplacement, "$${$1}")
+
+	seen := map[string]bool{}
+	var out []string
+	for _, idx := range snapshotIndices {
+		if !indexSelected(idx, terms) {
+			continue
+		}
+		name := idx
+		if rename != nil {
+			name = rename.ReplaceAllString(idx, replacement)
+		}
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+var javaGroupRef = regexp.MustCompile(`\$(\d+)`)
+
+func indexSelected(index string, terms []string) bool {
+	if len(terms) == 0 {
+		return true
+	}
+	selected := false
+	for i, t := range terms {
+		if strings.HasPrefix(t, "-") && i > 0 {
+			if matched, _ := path.Match(t[1:], index); matched {
+				selected = false
+			}
+			continue
+		}
+		if matched, _ := path.Match(t, index); matched {
+			// Wildcards do not expand to dot-prefixed (system/hidden) indices
+			// unless the pattern itself starts with a dot.
+			if strings.HasPrefix(index, ".") && !strings.HasPrefix(t, ".") && strings.Contains(t, "*") {
+				continue
+			}
+			selected = true
+		}
+	}
+	return selected
+}
+
+// restoreProgress is the outcome of one look at the restored shards.
+type restoreProgress struct {
+	done    bool
+	failed  bool
+	missing []string
+	message string
+	stats   wazuhv1.ShardStats
+}
+
+// evaluateRestoreShards decides whether every primary shard of every
+// expected index has been recovered from the snapshot. Replicas are not
+// required (they may stay unassigned on small clusters).
+func evaluateRestoreShards(expected []string, shards []api.RestoreShard) restoreProgress {
+	byIndex := map[string][]api.RestoreShard{}
+	for _, s := range shards {
+		byIndex[s.Index] = append(byIndex[s.Index], s)
+	}
+
+	var p restoreProgress
+	var failed, pending []string
+	for _, idx := range expected {
+		rows := byIndex[idx]
+		primaries := 0
+		for _, s := range rows {
+			if s.PriRep != "p" {
+				continue
+			}
+			primaries++
+			p.stats.Total++
+			switch {
+			case s.State == "STARTED" || s.State == "RELOCATING":
+				p.stats.Successful++
+			case s.State == "UNASSIGNED" && s.UnassignedReason == "ALLOCATION_FAILED":
+				p.stats.Failed++
+				failed = append(failed, fmt.Sprintf("%s[%s]", idx, s.Shard))
+			default:
+				pending = append(pending, fmt.Sprintf("%s[%s]", idx, s.Shard))
+			}
+		}
+		if primaries == 0 {
+			p.missing = append(p.missing, idx)
+		}
+	}
+
+	switch {
+	case len(failed) > 0:
+		p.failed = true
+		p.message = fmt.Sprintf("Restore failed for %d primary shard(s): %s", len(failed), strings.Join(failed, ", "))
+	case len(p.missing) > 0:
+		p.message = fmt.Sprintf("Waiting for %d index(es) to appear: %s", len(p.missing), strings.Join(p.missing, ", "))
+	case len(pending) > 0:
+		p.message = fmt.Sprintf("Restore in progress: %d/%d primary shards recovered", p.stats.Successful, p.stats.Total)
+	default:
+		p.done = true
+		p.message = fmt.Sprintf("Restore completed: %d index(es), %d primary shards recovered", len(expected), p.stats.Total)
+	}
+	return p
+}
+
+// probeFailure counts a failed look at the restored shards and reports
+// whether the failure streak reached maxRestoreProbeFailures.
+func (r *RestoreReconciler) probeFailure(uid types.UID) (int, bool) {
+	r.probeMu.Lock()
+	defer r.probeMu.Unlock()
+	if r.probeFailures == nil {
+		r.probeFailures = map[types.UID]int{}
+	}
+	r.probeFailures[uid]++
+	n := r.probeFailures[uid]
+	return n, n >= maxRestoreProbeFailures
+}
+
+func (r *RestoreReconciler) resetProbe(uid types.UID) {
+	r.probeMu.Lock()
+	defer r.probeMu.Unlock()
+	delete(r.probeFailures, uid)
+}
+
+// monitorRestoreProgress tracks the asynchronous restore through the shards
+// of every restored index and only reports Completed once all their primary
+// shards are recovered.
 func (r *RestoreReconciler) monitorRestoreProgress(ctx context.Context, restore *wazuhv1.OpenSearchRestore, snapshotsAPI *api.SnapshotsAPI) error {
 	log := logf.FromContext(ctx)
 
-	// Check recovery status for restored indices
+	// The restore request may have been sent without its outcome being
+	// recorded (status update lost): recompute the expected indices.
+	if restore.Status.Shards == nil {
+		expected, err := r.expectedIndices(ctx, restore, snapshotsAPI)
+		if err != nil {
+			return err
+		}
+		restore.Status.RestoredIndices = expected
+		restore.Status.Shards = &wazuhv1.ShardStats{}
+	}
+
+	var progress restoreProgress
 	if len(restore.Status.RestoredIndices) == 0 {
-		// If restore was already initiated (StartTime set) and there are 0 shards,
-		// the restore completed with nothing to do
-		if restore.Status.StartTime != nil && restore.Status.Shards != nil && restore.Status.Shards.Total == 0 {
-			now := metav1.Now()
-			restore.Status.EndTime = &now
-			if restore.Status.StartTime != nil {
-				duration := now.Sub(restore.Status.StartTime.Time)
-				restore.Status.Duration = formatDuration(duration)
+		progress = restoreProgress{done: true, message: "Restore completed (no matching indices to restore)"}
+	} else {
+		shards, err := snapshotsAPI.GetIndicesShards(ctx, restore.Status.RestoredIndices)
+		if err != nil {
+			n, exhausted := r.probeFailure(restore.UID)
+			log.Error(err, "Failed to read restored shards", "attempt", n)
+			if exhausted {
+				r.resetProbe(restore.UID)
+				return r.finishRestore(ctx, restore, wazuhv1.OpenSearchRestorePhaseFailed,
+					fmt.Sprintf("Cannot read restore progress after %d attempts: %v", n, err))
 			}
-			log.Info("Restore completed with no indices to restore")
-			return r.updateStatus(ctx, restore, wazuhv1.OpenSearchRestorePhaseCompleted, "Restore completed (no matching indices to restore)")
+			return r.updateStatus(ctx, restore, wazuhv1.OpenSearchRestorePhaseInProgress,
+				fmt.Sprintf("Cannot read restore progress (attempt %d/%d): %v", n, maxRestoreProbeFailures, err))
 		}
-		return r.updateStatus(ctx, restore, wazuhv1.OpenSearchRestorePhaseInProgress, "Waiting for restore to start")
+		progress = evaluateRestoreShards(restore.Status.RestoredIndices, shards)
+		stats := progress.stats
+		restore.Status.Shards = &stats
 	}
 
-	// Check recovery status for the first index (as indicator)
-	indexName := restore.Status.RestoredIndices[0]
-	recoveryInfo, err := snapshotsAPI.GetRestoreStatus(ctx, indexName)
-	if err != nil {
-		log.Error(err, "Failed to get recovery status", "index", indexName)
-		// Don't fail the restore, just continue monitoring
-		return nil
-	}
-
-	if recoveryInfo == nil {
-		// No recovery info means restore hasn't started or completed
-		return r.updateStatus(ctx, restore, wazuhv1.OpenSearchRestorePhaseInProgress, "Restore in progress")
-	}
-
-	// Check if all shards are done
-	allDone := true
-	for _, info := range recoveryInfo {
-		for _, shard := range info.Shards {
-			if shard.Stage != "DONE" {
-				allDone = false
-				break
-			}
+	switch {
+	case progress.failed:
+		r.resetProbe(restore.UID)
+		r.recordEvent(restore, corev1.EventTypeWarning, "RestoreFailed", progress.message)
+		return r.finishRestore(ctx, restore, wazuhv1.OpenSearchRestorePhaseFailed, progress.message)
+	case progress.done:
+		r.resetProbe(restore.UID)
+		r.recordEvent(restore, corev1.EventTypeNormal, "Synced", progress.message)
+		log.Info("Restore completed", "indices", restore.Status.RestoredIndices)
+		return r.finishRestore(ctx, restore, wazuhv1.OpenSearchRestorePhaseCompleted, progress.message)
+	case len(progress.missing) > 0:
+		n, exhausted := r.probeFailure(restore.UID)
+		if exhausted {
+			r.resetProbe(restore.UID)
+			msg := fmt.Sprintf("Restored indices never appeared: %s", strings.Join(progress.missing, ", "))
+			r.recordEvent(restore, corev1.EventTypeWarning, "RestoreFailed", msg)
+			return r.finishRestore(ctx, restore, wazuhv1.OpenSearchRestorePhaseFailed, msg)
 		}
-		if !allDone {
-			break
-		}
+		return r.updateStatus(ctx, restore, wazuhv1.OpenSearchRestorePhaseInProgress,
+			fmt.Sprintf("%s (check %d/%d)", progress.message, n, maxRestoreProbeFailures))
+	default:
+		r.resetProbe(restore.UID)
+		return r.updateStatus(ctx, restore, wazuhv1.OpenSearchRestorePhaseInProgress, progress.message)
 	}
+}
 
-	if allDone {
-		// Restore completed
-		now := metav1.Now()
-		restore.Status.EndTime = &now
-		if restore.Status.StartTime != nil {
-			duration := now.Sub(restore.Status.StartTime.Time)
-			restore.Status.Duration = formatDuration(duration)
-		}
-
-		r.recordEvent(restore, corev1.EventTypeNormal, "Synced", "Restore completed successfully")
-		log.Info("Restore completed", "indices", restore.Status.RestoredIndices, "duration", restore.Status.Duration)
-		return r.updateStatus(ctx, restore, wazuhv1.OpenSearchRestorePhaseCompleted, "Restore completed successfully")
+// finishRestore records the end time and the terminal phase.
+func (r *RestoreReconciler) finishRestore(ctx context.Context, restore *wazuhv1.OpenSearchRestore, phase wazuhv1.OpenSearchRestorePhase, message string) error {
+	now := metav1.Now()
+	restore.Status.EndTime = &now
+	if restore.Status.StartTime != nil {
+		restore.Status.Duration = formatDuration(now.Sub(restore.Status.StartTime.Time))
 	}
-
-	return r.updateStatus(ctx, restore, wazuhv1.OpenSearchRestorePhaseInProgress, "Restore in progress")
+	return r.updateStatus(ctx, restore, phase, message)
 }
 
 // handleDeletion handles restore cleanup on CRD deletion

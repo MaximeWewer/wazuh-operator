@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 )
 
 // Repository represents a snapshot repository
@@ -289,8 +291,12 @@ type RestoreOptions struct {
 	Partial bool `json:"partial,omitempty"`
 }
 
-// RestoreResult contains the result of a restore operation
+// RestoreResult contains the result of a restore operation. Without
+// wait_for_completion OpenSearch only answers {"accepted":true}: the restore
+// then runs in the background and must be tracked through the shards of the
+// restored indices.
 type RestoreResult struct {
+	Accepted bool `json:"accepted"`
 	Snapshot struct {
 		Snapshot string     `json:"snapshot"`
 		Indices  []string   `json:"indices"`
@@ -315,8 +321,53 @@ func (a *SnapshotsAPI) RestoreSnapshot(ctx context.Context, repoName, snapshotNa
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, fmt.Errorf("failed to decode restore result: %w", err)
 	}
+	if !result.Accepted && result.Snapshot.Snapshot == "" {
+		return nil, fmt.Errorf("restore of snapshot %s was not accepted", snapshotName)
+	}
 
 	return &result, nil
+}
+
+// RestoreShard is one shard row of the restored indices (_cat/shards).
+type RestoreShard struct {
+	Index            string `json:"index"`
+	Shard            string `json:"shard"`
+	PriRep           string `json:"prirep"`
+	State            string `json:"state"`
+	UnassignedReason string `json:"unassigned.reason,omitempty"`
+}
+
+// GetIndicesShards returns the shard rows of the given indices. It returns
+// nil without error when none of the indices exists yet.
+func (a *SnapshotsAPI) GetIndicesShards(ctx context.Context, indices []string) ([]RestoreShard, error) {
+	if len(indices) == 0 {
+		return nil, nil
+	}
+	names := make([]string, len(indices))
+	for i, idx := range indices {
+		names[i] = url.PathEscape(idx)
+	}
+	path := fmt.Sprintf("/_cat/shards/%s?format=json&h=index,shard,prirep,state,unassigned.reason",
+		strings.Join(names, ","))
+	resp, err := a.client.Get(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get shards: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("failed to get shards (status %d): %s", resp.StatusCode, string(body))
+	}
+
+	var shards []RestoreShard
+	if err := json.NewDecoder(resp.Body).Decode(&shards); err != nil {
+		return nil, fmt.Errorf("failed to decode shards: %w", err)
+	}
+	return shards, nil
 }
 
 // SnapshotStatusResult contains snapshot status information
