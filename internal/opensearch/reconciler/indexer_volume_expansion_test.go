@@ -218,3 +218,71 @@ func TestIndexerVolumeExpansion_NoStatefulSet(t *testing.T) {
 		t.Errorf("expected no expansion status, got %+v", cluster.Status.VolumeExpansion)
 	}
 }
+
+func TestIndexerVolumeExpansion_NodePoolsUsePoolStorageSize(t *testing.T) {
+	cluster := &wazuhv1.WazuhCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "wz", Namespace: expTestNS},
+		Spec: wazuhv1.WazuhClusterSpec{
+			Version: "4.14.0",
+			Indexer: &wazuhv1.WazuhIndexerClusterSpec{
+				StorageSize: "999Gi", // ignored in nodePool mode
+				NodePools: []wazuhv1.IndexerNodePoolSpec{
+					{Name: "hot", Replicas: 2, StorageSize: "30Gi"},
+					{Name: "warm", Replicas: 1, StorageSize: "10Gi"},
+				},
+			},
+		},
+	}
+	sel := constants.SelectorLabels(cluster.Name, constants.ComponentIndexer)
+	poolLabels := func(pool string) map[string]string {
+		l := maps.Clone(sel)
+		l[constants.LabelNodePool] = pool
+		return l
+	}
+	hot := constants.IndexerNodePoolName(cluster.Name, "hot")
+	warm := constants.IndexerNodePoolName(cluster.Name, "warm")
+	pvc := func(sts string, i string) string { return constants.VolumeNameIndexerData + "-" + sts + "-" + i }
+
+	c := fake.NewClientBuilder().WithScheme(expansionScheme()).WithObjects(
+		expansionSC("exp", true),
+		indexerSts(hot, poolLabels("hot")),
+		indexerSts(warm, poolLabels("warm")),
+		stsPVC(pvc(hot, "0"), "10Gi", "exp", poolLabels("hot")),
+		stsPVC(pvc(hot, "1"), "10Gi", "exp", poolLabels("hot")),
+		stsPVC(pvc(warm, "0"), "10Gi", "exp", poolLabels("warm")),
+	).Build()
+	rec := record.NewFakeRecorder(20)
+	r := &IndexerReconciler{Client: c, Recorder: rec}
+
+	if err := r.reconcileVolumeExpansion(context.Background(), cluster); err != nil {
+		t.Fatalf("reconcileVolumeExpansion: %v", err)
+	}
+	for _, name := range []string{pvc(hot, "0"), pvc(hot, "1")} {
+		if got := pvcSize(t, c, name); got != "30Gi" {
+			t.Errorf("%s size = %s, want 30Gi", name, got)
+		}
+	}
+	if got := pvcSize(t, c, pvc(warm, "0")); got != "10Gi" {
+		t.Errorf("warm PVC size = %s, want 10Gi", got)
+	}
+	st := cluster.Status.VolumeExpansion
+	if st == nil || st.IndexerExpansion == nil || st.IndexerExpansion.Phase != wazuhv1.ExpansionPhaseInProgress {
+		t.Fatalf("expected InProgress indexer expansion status, got %+v", st)
+	}
+	if len(st.IndexerExpansion.PVCsPending) != 2 || len(st.IndexerExpansion.PVCsExpanded) != 1 {
+		t.Errorf("pending/expanded = %v/%v", st.IndexerExpansion.PVCsPending, st.IndexerExpansion.PVCsExpanded)
+	}
+
+	// Shrinking one pool is rejected with an event, the other pool is left alone.
+	cluster.Spec.Indexer.NodePools[1].StorageSize = "5Gi"
+	_ = drainEvents(rec)
+	if err := r.reconcileVolumeExpansion(context.Background(), cluster); err != nil {
+		t.Fatalf("reconcileVolumeExpansion: %v", err)
+	}
+	if !hasEvent(drainEvents(rec), constants.EventReasonStorageSizeDecreaseRejected) {
+		t.Errorf("expected a %s event", constants.EventReasonStorageSizeDecreaseRejected)
+	}
+	if got := pvcSize(t, c, pvc(warm, "0")); got != "10Gi" {
+		t.Errorf("warm PVC size = %s, want 10Gi", got)
+	}
+}

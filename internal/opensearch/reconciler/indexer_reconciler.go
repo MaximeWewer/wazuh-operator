@@ -172,6 +172,9 @@ func (r *IndexerReconciler) Reconcile(ctx context.Context, cluster *wazuhv1.Wazu
 		if err := r.reconcileAdvancedMode(ctx, cluster, IndexerCertRollout{}); err != nil {
 			return err
 		}
+		if err := r.reconcileVolumeExpansion(ctx, cluster); err != nil {
+			return fmt.Errorf("failed to reconcile indexer volume expansion: %w", err)
+		}
 		// Reconcile PDB for advanced mode (covers all indexer pods across nodePools)
 		if err := r.reconcileIndexerPDB(ctx, cluster); err != nil {
 			return fmt.Errorf("failed to reconcile indexer PDB: %w", err)
@@ -1118,6 +1121,9 @@ func (r *IndexerReconciler) reconcileAdvancedModeNonBlocking(ctx context.Context
 	}
 	if err := r.reconcileAdvancedMode(ctx, cluster, certs); err != nil {
 		return IndexerReconcileResult{Error: err}
+	}
+	if err := r.reconcileVolumeExpansion(ctx, cluster); err != nil {
+		log.Error(err, "Failed to reconcile indexer volume expansion")
 	}
 	if err := r.reconcileIndexerPDB(ctx, cluster); err != nil {
 		return IndexerReconcileResult{Error: fmt.Errorf("failed to reconcile indexer PDB: %w", err)}

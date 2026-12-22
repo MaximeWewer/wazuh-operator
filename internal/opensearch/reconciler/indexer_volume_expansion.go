@@ -41,8 +41,24 @@ type indexerExpansionTarget struct {
 }
 
 // indexerExpansionTargets returns the indexer StatefulSets of the cluster with their
-// requested storage size.
+// requested storage size: one per nodePool in advanced mode, the indexer StatefulSet
+// otherwise.
 func indexerExpansionTargets(cluster *wazuhv1.WazuhCluster) []indexerExpansionTarget {
+	if cluster.Spec.Indexer != nil && cluster.Spec.Indexer.IsAdvancedMode() {
+		targets := make([]indexerExpansionTarget, 0, len(cluster.Spec.Indexer.NodePools))
+		for _, pool := range cluster.Spec.Indexer.NodePools {
+			size := pool.StorageSize
+			if size == "" {
+				size = constants.DefaultIndexerStorageSize
+			}
+			targets = append(targets, indexerExpansionTarget{
+				name:          "indexer nodePool " + pool.Name,
+				statefulSet:   constants.IndexerNodePoolName(cluster.Name, pool.Name),
+				requestedSize: size,
+			})
+		}
+		return targets
+	}
 	size := constants.DefaultIndexerStorageSize
 	if cluster.Spec.Indexer != nil && cluster.Spec.Indexer.StorageSize != "" {
 		size = cluster.Spec.Indexer.StorageSize
