@@ -246,3 +246,47 @@ func TestMergeDeploymentUpdate(t *testing.T) {
 		}
 	})
 }
+
+// A `kubectl rollout restart` must survive the operator's next update.
+func TestMergeKeepsRolloutRestart(t *testing.T) {
+	live := map[string]string{RestartedAtAnnotation: "2026-12-22T10:00:00Z", "config-hash": "old"}
+	desired := map[string]string{"config-hash": "new"}
+
+	sts := &appsv1.StatefulSet{}
+	sts.Spec.Template.Annotations = live
+	wantSts := &appsv1.StatefulSet{}
+	wantSts.Spec.Template.Annotations = desired
+	MergeStatefulSetUpdate(sts, wantSts)
+	if got := sts.Spec.Template.Annotations; got[RestartedAtAnnotation] != "2026-12-22T10:00:00Z" || got["config-hash"] != "new" {
+		t.Fatalf("StatefulSet template annotations = %v", got)
+	}
+	if _, ok := desired[RestartedAtAnnotation]; ok {
+		t.Fatal("the desired map was modified")
+	}
+
+	dep := &appsv1.Deployment{}
+	dep.Spec.Template.Annotations = live
+	wantDep := &appsv1.Deployment{}
+	wantDep.Spec.Template.Annotations = desired
+	MergeDeploymentUpdate(dep, wantDep)
+	if got := dep.Spec.Template.Annotations; got[RestartedAtAnnotation] != "2026-12-22T10:00:00Z" || got["config-hash"] != "new" {
+		t.Fatalf("Deployment template annotations = %v", got)
+	}
+}
+
+func TestContainsAllAndWithoutRestartedAt(t *testing.T) {
+	live := map[string]string{"a": "1", "other-tool": "x"}
+	if !ContainsAll(live, map[string]string{"a": "1"}) {
+		t.Fatal("an extra live entry must not count as a difference")
+	}
+	if ContainsAll(live, map[string]string{"a": "2"}) || ContainsAll(live, map[string]string{"b": "1"}) {
+		t.Fatal("a changed or missing desired entry is a difference")
+	}
+	pod := map[string]string{"a": "1", RestartedAtAnnotation: "t"}
+	if got := WithoutRestartedAt(pod); len(got) != 1 || got["a"] != "1" {
+		t.Fatalf("WithoutRestartedAt = %v", got)
+	}
+	if _, ok := pod[RestartedAtAnnotation]; !ok {
+		t.Fatal("the input map was modified")
+	}
+}

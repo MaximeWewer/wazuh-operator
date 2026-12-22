@@ -3335,14 +3335,17 @@ func (r *IndexerReconciler) reconcileNodePoolStatefulSet(
 		}
 		updateReason += "config changed"
 	}
-	if utils.HashMap(sts.Annotations) != utils.HashMap(found.Annotations) {
+	// The merge keeps annotations other tools add to the StatefulSet: only the
+	// operator's own entries count.
+	if !patch.ContainsAll(found.Annotations, sts.Annotations) {
 		needsUpdate = true
 		if updateReason != "" {
 			updateReason += ", "
 		}
 		updateReason += "annotations changed"
 	}
-	if utils.HashMap(sts.Spec.Template.Annotations) != utils.HashMap(found.Spec.Template.Annotations) {
+	// A `kubectl rollout restart` is kept by the merge, so it is not a difference.
+	if utils.HashMap(sts.Spec.Template.Annotations) != utils.HashMap(patch.WithoutRestartedAt(found.Spec.Template.Annotations)) {
 		needsUpdate = true
 		if updateReason != "" {
 			updateReason += ", "
