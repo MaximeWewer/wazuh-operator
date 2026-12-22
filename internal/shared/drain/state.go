@@ -35,7 +35,8 @@ var ValidTransitions = map[v1.DrainPhase][]v1.DrainPhase{
 	},
 	v1.DrainPhasePending: {
 		v1.DrainPhaseDraining,
-		v1.DrainPhaseIdle, // canceled
+		v1.DrainPhaseFailed, // the drain could not start
+		v1.DrainPhaseIdle,   // canceled
 	},
 	v1.DrainPhaseDraining: {
 		v1.DrainPhaseVerifying,
@@ -43,6 +44,7 @@ var ValidTransitions = map[v1.DrainPhase][]v1.DrainPhase{
 	},
 	v1.DrainPhaseVerifying: {
 		v1.DrainPhaseComplete,
+		v1.DrainPhaseDraining, // shards left: drain again
 		v1.DrainPhaseFailed,
 	},
 	v1.DrainPhaseComplete: {

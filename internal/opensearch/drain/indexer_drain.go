@@ -321,6 +321,16 @@ func (d *IndexerDrainerImpl) WaitForDrainComplete(ctx context.Context, nodeName 
 	}
 }
 
+// InitialShardCount returns the shard count recorded when the drain started.
+func (d *IndexerDrainerImpl) InitialShardCount() int32 {
+	return d.initialShardCount
+}
+
+// SetInitialShardCount carries the recorded shard count over to a new drainer.
+func (d *IndexerDrainerImpl) SetInitialShardCount(n int32) {
+	d.initialShardCount = n
+}
+
 // GetTimeout returns the configured timeout for drain operations
 func (d *IndexerDrainerImpl) GetTimeout() time.Duration {
 	return d.timeout
@@ -461,18 +471,17 @@ func (d *IndexerDrainerImpl) EvaluateNodePoolScaleDown(
 		// Verify cluster health
 		if d.client != nil {
 			health, err := d.client.GetClusterHealth(ctx)
-			if err != nil {
-				result.Warnings = append(result.Warnings,
+			switch {
+			case err != nil:
+				result.Feasible = false
+				result.Blockers = append(result.Blockers,
 					fmt.Sprintf("Cannot verify cluster health: %v", err))
-			} else if health.Status != constants.OpenSearchHealthGreen {
+			case health.Status != constants.OpenSearchHealthGreen:
 				result.Feasible = false
 				result.Blockers = append(result.Blockers,
 					fmt.Sprintf("Cluster health is %s, must be %s before drain",
 						health.Status, constants.OpenSearchHealthGreen))
-			}
-
-			// Check number of data nodes
-			if health.NumberOfDataNodes < 2 {
+			case health.NumberOfDataNodes < 2:
 				result.Feasible = false
 				result.Blockers = append(result.Blockers,
 					"Cannot drain: only one data node in cluster")
@@ -554,17 +563,20 @@ func (d *IndexerDrainerImpl) MonitorNodePoolDrainProgress(ctx context.Context, n
 		return progress, nil
 	}
 
-	// Sum up shards remaining across all target nodes
+	// Sum up shards remaining across all target nodes. A count that cannot be read fails
+	// the check: counted as zero, an unreachable node would look drained.
 	var totalRemaining int32
 	for _, nodeName := range nodeNames {
 		shardCount, err := d.client.GetShardCount(ctx, nodeName)
 		if err != nil {
-			d.log.Error(err, "Failed to get shard count", "node", nodeName)
-			continue
+			progress.Error = fmt.Errorf("failed to get the shard count of %s: %w", nodeName, err)
+			return progress, progress.Error
 		}
 		totalRemaining += int32(shardCount)
 	}
 	progress.ShardsRemaining = totalRemaining
+	// After an operator restart the initial count is lost: start again from what is left.
+	d.initialShardCount = max(d.initialShardCount, totalRemaining)
 
 	// Check relocating shards
 	hasRelocating, relocatingCount, err := d.client.HasRelocatingShards(ctx)

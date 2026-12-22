@@ -557,3 +557,53 @@ func TestStartNodePoolDrainExcludesEveryNode(t *testing.T) {
 		t.Errorf("allocation exclusions set = %q, want one setting excluding both nodes", excluded)
 	}
 }
+
+// TestMonitorNodePoolDrainProgressFailsOnUnreadableShards asserts a shard count that cannot
+// be read fails the check instead of counting as zero: an unreachable node looked drained
+// and its pods were removed with their shards.
+func TestMonitorNodePoolDrainProgressFailsOnUnreadableShards(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/_cat/shards"):
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		case r.URL.Path == "/_cluster/health":
+			_, _ = w.Write([]byte(`{"status":"green","relocating_shards":0}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	client, err := api.NewClient(api.ClientConfig{BaseURL: srv.URL, Insecure: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := NewIndexerDrainer(client, logr.Discard(), nil)
+	progress, err := d.MonitorNodePoolDrainProgress(context.Background(), []string{"c-indexer-1", "c-indexer-2"})
+	if err == nil || progress.IsComplete {
+		t.Fatalf("progress = %+v, err = %v: want an error and no completion", progress, err)
+	}
+}
+
+// TestEvaluateNodePoolScaleDownBlocksOnUnreadableHealth asserts a cluster health that cannot
+// be read blocks the scale-down (it dereferenced a nil health before).
+func TestEvaluateNodePoolScaleDownBlocksOnUnreadableHealth(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+	client, err := api.NewClient(api.ClientConfig{BaseURL: srv.URL, Insecure: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := NewIndexerDrainer(client, logr.Discard(), nil)
+	result, err := d.EvaluateNodePoolScaleDown(context.Background(), &NodePoolScaleDownInfo{
+		PoolName: "hot", Roles: []string{constants.OpenSearchRoleData},
+		CurrentReplicas: 3, DesiredReplicas: 2, TargetPodNames: []string{"c-indexer-hot-2"},
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Feasible || len(result.Blockers) == 0 {
+		t.Errorf("result = %+v, want the scale-down blocked", result)
+	}
+}
