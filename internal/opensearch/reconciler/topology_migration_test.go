@@ -51,6 +51,9 @@ type fakeOpenSearch struct {
 	shards     map[string]int // node -> shard copies
 	shardBytes int64          // size of each shard copy
 	replicas   int
+	dataNodes  int      // number_of_data_nodes in the cluster health
+	down       bool     // every call fails
+	shardsDown bool     // the shard listing fails
 	writes     []string // mutating calls
 }
 
@@ -59,8 +62,10 @@ func (f *fakeOpenSearch) handler(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	switch {
+	case f.down || (f.shardsDown && r.URL.Path == "/_cat/shards"):
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 	case r.URL.Path == "/_cluster/health":
-		reply(map[string]any{"status": f.health, "relocating_shards": f.relocating})
+		reply(map[string]any{"status": f.health, "relocating_shards": f.relocating, "number_of_data_nodes": f.dataNodes})
 	case r.URL.Path == "/_cat/nodes":
 		reply(f.nodes)
 	case r.URL.Path == "/_cluster/state/metadata":

@@ -429,30 +429,29 @@ func (r *WazuhClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{RequeueAfter: RequeueIntervalNormal}, r.updateDrainStatus(ctx, cluster)
 	}
 
-	// 3. Check for indexer scale-down and handle drain if needed
+	// 3. Indexer scale-down: the removed pods are drained first. While the drain runs or
+	// cannot run, only the indexer replica change is held (the indexer is reconciled with
+	// its current replicas); the rest of the cluster keeps reconciling.
+	skipIndexer := migration.SkipIndexer
+	indexerCluster := cluster
+	drainRequeue := false
 	if cluster.Spec.Indexer != nil {
 		drainResult, err := r.IndexerReconciler.CheckScaleDownDrain(ctx, cluster)
-		if err != nil {
-			log.Error(err, "Failed to check indexer scale-down drain")
-			// Don't fail reconciliation, proceed without drain
-		} else if drainResult != nil && drainResult.DrainInProgress {
-			// Drain is in progress, wait for it to complete before proceeding with scale-down
-			log.Info("Indexer drain in progress, waiting for completion",
-				"targetPod", drainResult.TargetPod,
-				"progress", drainResult.Progress)
-
-			// Update drain status in cluster
-			if cluster.Status.Drain == nil {
-				cluster.Status.Drain = &wazuhv1.DrainStatus{}
-			}
-
-			// Requeue to check drain progress
-			return ctrl.Result{RequeueAfter: RequeueIntervalDrainInProgress}, r.updateDrainStatus(ctx, cluster)
-		} else if drainResult != nil && drainResult.DrainComplete {
-			// Drain is complete, proceed with normal reconciliation
-			log.Info("Indexer drain complete, proceeding with scale-down")
-			// Reset drain state after scale-down is applied
-			defer r.IndexerReconciler.ResetDrainState(cluster)
+		switch {
+		case err != nil:
+			log.Error(err, "Failed to check the indexer scale-down, leaving the indexer StatefulSet as it is")
+			skipIndexer, drainRequeue = true, true
+		case drainResult.Hold:
+			log.Info("Indexer scale-down held until the removed pods are drained",
+				"targetPods", drainResult.TargetPod, "replicas", drainResult.HoldReplicas)
+			indexerCluster = cluster.DeepCopy()
+			indexerCluster.Spec.Indexer.Replicas = drainResult.HoldReplicas
+			drainRequeue = true
+		default:
+			drainRequeue = drainResult.Requeue
+		}
+		if err := r.updateDrainStatus(ctx, cluster); err != nil {
+			log.Error(err, "Failed to persist the indexer drain status")
 		}
 	}
 
@@ -469,8 +468,18 @@ func (r *WazuhClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 	// A blocked topology migration leaves the indexer as it is (status.indexerMigration says why).
 	var indexerResult opensearchreconciler.IndexerReconcileResult
-	if !migration.SkipIndexer {
-		indexerResult = r.IndexerReconciler.ReconcileNonBlocking(ctx, cluster, indexerCerts)
+	if !skipIndexer {
+		indexerResult = r.IndexerReconciler.ReconcileNonBlocking(ctx, indexerCluster, indexerCerts)
+		if indexerCluster != cluster {
+			cluster.Status = indexerCluster.Status
+		}
+		// A nodePool scale-down drains in ReconcileNonBlocking: persist its status now.
+		if cluster.Spec.Indexer != nil {
+			if err := r.updateDrainStatus(ctx, cluster); err != nil {
+				log.Error(err, "Failed to persist the indexer drain status")
+			}
+		}
+		drainRequeue = drainRequeue || opensearchreconciler.IndexerDrainActive(cluster)
 	}
 	if indexerResult.Error != nil {
 		log.Error(indexerResult.Error, "Failed to reconcile Indexer")
@@ -729,6 +738,9 @@ func (r *WazuhClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if migration.RequeueAfter > 0 && migration.RequeueAfter < requeueInterval {
 		requeueInterval = migration.RequeueAfter
 	}
+	if drainRequeue && RequeueIntervalDrainInProgress < requeueInterval {
+		requeueInterval = RequeueIntervalDrainInProgress
+	}
 	log.V(1).Info("Reconciliation complete",
 		"requeueAfter", requeueInterval,
 		"hasPendingRollouts", hasPendingRollouts,
@@ -881,8 +893,8 @@ func (r *WazuhClusterReconciler) addPendingRollouts(cluster *wazuhv1.WazuhCluste
 }
 
 // determineRequeueInterval determines the appropriate requeue interval based on cluster state.
-// Note: drain-in-progress uses early returns with RequeueIntervalDrainInProgress directly,
-// so this function is only reached when no drain is active.
+// An indexer scale-down drain shortens it to RequeueIntervalDrainInProgress in Reconcile;
+// a manager worker drain returns early with that interval.
 func (r *WazuhClusterReconciler) determineRequeueInterval(hasPendingRollouts, hasRollingRestart bool) time.Duration {
 	// Pending rollouts use faster requeue
 	if hasPendingRollouts {
@@ -2048,8 +2060,7 @@ func (r *WazuhClusterReconciler) evaluateDryRun(ctx context.Context, cluster *wa
 	}
 
 	// Evaluate indexer drain if configured
-	if cluster.Spec.Drain != nil && cluster.Spec.Drain.Indexer != nil &&
-		cluster.Spec.Drain.Indexer.Enabled != nil && *cluster.Spec.Drain.Indexer.Enabled {
+	if opensearchreconciler.IndexerDrainEnabled(cluster) {
 		// Get target node for indexer
 		var targetNode string
 		if cluster.Status.Drain != nil && cluster.Status.Drain.Indexer != nil {

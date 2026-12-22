@@ -113,7 +113,7 @@ func hasEvent(events []string, reason string) bool {
 	return false
 }
 
-func simpleCluster(size string) *wazuhv1.WazuhCluster {
+func expansionCluster(size string) *wazuhv1.WazuhCluster {
 	return &wazuhv1.WazuhCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "wz", Namespace: expTestNS},
 		Spec: wazuhv1.WazuhClusterSpec{
@@ -124,7 +124,7 @@ func simpleCluster(size string) *wazuhv1.WazuhCluster {
 }
 
 func TestIndexerVolumeExpansion_SimpleModeFindsStatefulSetPVCs(t *testing.T) {
-	cluster := simpleCluster("20Gi")
+	cluster := expansionCluster("20Gi")
 	sel := constants.SelectorLabels(cluster.Name, constants.ComponentIndexer)
 	poolSel := maps.Clone(sel)
 	poolSel[constants.LabelNodePool] = "hot"
@@ -169,7 +169,7 @@ func TestIndexerVolumeExpansion_SimpleModeFindsStatefulSetPVCs(t *testing.T) {
 }
 
 func TestIndexerVolumeExpansion_RejectsShrinkAndNonExpandableClass(t *testing.T) {
-	cluster := simpleCluster("5Gi")
+	cluster := expansionCluster("5Gi")
 	sel := constants.SelectorLabels(cluster.Name, constants.ComponentIndexer)
 	stsName := constants.IndexerName(cluster.Name)
 	pvcName := constants.VolumeNameIndexerData + "-" + stsName + "-0"
@@ -208,7 +208,7 @@ func TestIndexerVolumeExpansion_RejectsShrinkAndNonExpandableClass(t *testing.T)
 }
 
 func TestIndexerVolumeExpansion_NoStatefulSet(t *testing.T) {
-	cluster := simpleCluster("20Gi")
+	cluster := expansionCluster("20Gi")
 	c := fake.NewClientBuilder().WithScheme(expansionScheme()).Build()
 	r := &IndexerReconciler{Client: c}
 	if err := r.reconcileVolumeExpansion(context.Background(), cluster); err != nil {

@@ -39,7 +39,7 @@ import (
 // their StatefulSets are scaled down once they hold no shard and the cluster is green, and
 // their StatefulSet, headless Service and ConfigMap are deleted once their pods are gone (the
 // volumes are kept). Nothing is moved while the remaining nodePools could not take the data
-// (see poolRemovalFailures): the pools keep running and a warning event says why. One step per
+// (see remainingDataNodesFailures): the pools keep running and a warning event says why. One step per
 // reconcile.
 func (r *IndexerReconciler) cleanupOrphanedNodePools(ctx context.Context, cluster *wazuhv1.WazuhCluster) error {
 	if cluster.Status.IndexerMigration.Active() {
@@ -102,7 +102,7 @@ func (r *IndexerReconciler) drainOrphanedNodePools(ctx context.Context, cluster 
 				pools, constants.OpenSearchAllocationExcludeNameKey, current))
 			return nil
 		}
-		if failures := r.poolRemovalFailures(ctx, cluster); len(failures) > 0 {
+		if failures := r.remainingDataNodesFailures(ctx, cluster); len(failures) > 0 {
 			r.event(cluster, corev1.EventTypeWarning, "NodePoolRemovalBlocked", fmt.Sprintf(
 				"The removed nodePools %v keep running, nothing was moved: %s", pools, strings.Join(failures, "; ")))
 			return nil
@@ -177,9 +177,10 @@ func (r *IndexerReconciler) drainOrphanedNodePools(ctx context.Context, cluster 
 	return nil
 }
 
-// poolRemovalFailures returns why the declared nodePools cannot take over the data of the
-// removed ones, empty when they can.
-func (r *IndexerReconciler) poolRemovalFailures(ctx context.Context, cluster *wazuhv1.WazuhCluster) []string {
+// remainingDataNodesFailures returns why the data nodes the spec declares cannot take over
+// the data of the nodes being removed (a removed nodePool, the pods of a scale-down), empty
+// when they can.
+func (r *IndexerReconciler) remainingDataNodesFailures(ctx context.Context, cluster *wazuhv1.WazuhCluster) []string {
 	osc := r.osClient
 	var failures []string
 	health, err := osc.GetClusterHealth(ctx)
@@ -194,14 +195,14 @@ func (r *IndexerReconciler) poolRemovalFailures(ctx context.Context, cluster *wa
 	}
 	capacity := targetCapacity(cluster)
 	if capacity.dataNodes == 0 {
-		return append(failures, "the remaining nodePools have no data node")
+		return append(failures, "no data node would remain")
 	}
 	placement, err := osc.GetIndexPlacement(ctx)
 	if err != nil {
 		return append(failures, "cannot get the index settings: "+err.Error())
 	}
 	if int32(placement.MaxReplicas)+1 > capacity.dataNodes {
-		failures = append(failures, fmt.Sprintf("index %s has %d replicas, its copies need %d data nodes and the remaining nodePools have %d",
+		failures = append(failures, fmt.Sprintf("index %s has %d replicas, its copies need %d data nodes and %d would remain",
 			placement.MaxReplicasIndex, placement.MaxReplicas, placement.MaxReplicas+1, capacity.dataNodes))
 	}
 	footprint, err := osc.GetDataFootprint(ctx)
@@ -263,13 +264,19 @@ func (r *IndexerReconciler) deleteOrphanedNodePools(ctx context.Context, cluster
 func ownedByStatefulSets(names []string, sets []appsv1.StatefulSet) bool {
 	for _, name := range names {
 		if !slices.ContainsFunc(sets, func(sts appsv1.StatefulSet) bool {
-			ordinal, ok := strings.CutPrefix(name, sts.Name+"-")
-			return ok && ordinal != "" && strings.Trim(ordinal, "0123456789") == ""
+			return isPodOf(name, sts.Name)
 		}) {
 			return false
 		}
 	}
 	return true
+}
+
+// isPodOf reports whether name is a pod of the StatefulSet stsName (<stsName>-<ordinal>):
+// "c-indexer-hot-data-0" is not a pod of "c-indexer-hot".
+func isPodOf(name, stsName string) bool {
+	ordinal, ok := strings.CutPrefix(name, stsName+"-")
+	return ok && ordinal != "" && strings.Trim(ordinal, "0123456789") == ""
 }
 
 func orphanPoolNames(orphans []appsv1.StatefulSet) []string {
