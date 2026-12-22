@@ -247,6 +247,15 @@ func (r *CertificateReconciler) reconcileCA(ctx context.Context, cluster *wazuhv
 	// Use CreateOrUpdate to handle both creation and renewal
 	isRenewal := found.Name != ""
 	if isRenewal {
+		// The replaced CA stays trusted next to the new one until the leaves it signed are
+		// re-issued (see ca_rotation.go). A CA Secret that could not be parsed has none to keep.
+		if old := firstCertificate(found.Data[constants.SecretKeyCACert]); old != nil && time.Now().Before(old.NotAfter) {
+			secret.Data[constants.SecretKeyCAPrevious] = found.Data[constants.SecretKeyCACert]
+			if found.Annotations == nil {
+				found.Annotations = map[string]string{}
+			}
+			found.Annotations[constants.AnnotationCARotatedAt] = time.Now().UTC().Format(time.RFC3339)
+		}
 		// Update existing secret
 		found.Data = secret.Data
 		found.Labels = secret.Labels

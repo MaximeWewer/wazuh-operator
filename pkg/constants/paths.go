@@ -177,6 +177,9 @@ const (
 
 	// SecretKeyCAKey is the CA private key in secrets
 	SecretKeyCAKey = "ca.key"
+	// SecretKeyCAPrevious holds, in the CA Secret, the CA that the last rotation replaced,
+	// trusted next to the current one until it expires.
+	SecretKeyCAPrevious = "ca-previous.crt"
 )
 
 // Certificate file names

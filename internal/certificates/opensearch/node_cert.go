@@ -124,6 +124,10 @@ func GenerateNodeCert(config *NodeCertConfig, ca *certcommon.CAResult) (*NodeCer
 	// Calculate validity period
 	notBefore := time.Now()
 	notAfter := notBefore.Add(config.Validity)
+	// A certificate cannot outlive the CA that signs it.
+	if notAfter.After(ca.Certificate.NotAfter) {
+		notAfter = ca.Certificate.NotAfter
+	}
 
 	// Create certificate template
 	template := &x509.Certificate{

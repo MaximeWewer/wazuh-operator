@@ -18,6 +18,7 @@ limitations under the License.
 package certificates
 
 import (
+	"fmt"
 	"time"
 )
 
@@ -235,4 +236,33 @@ func (o *CertificateOptions) ShouldRenewFilebeat(cert *FilebeatCertResult) bool 
 // ShouldRenewAdmin checks if an admin certificate should be renewed based on options
 func (o *CertificateOptions) ShouldRenewAdmin(cert *AdminCertResult) bool {
 	return cert.NeedsRenewal(o.GetAdminRenewalThreshold())
+}
+
+// ClampRenewalThresholds lowers every renewal threshold that is not shorter than its
+// validity to a third of the validity: a certificate due for renewal as soon as it is issued
+// would be issued again, and its pods restarted, on every reconcile. It returns one message
+// per threshold changed.
+func (o *CertificateOptions) ClampRenewalThresholds() []string {
+	pairs := []struct {
+		name      string
+		validity  time.Duration
+		threshold time.Duration
+		set       *time.Duration
+	}{
+		{"CA", o.GetCAValidity(), o.GetCARenewalThreshold(), &o.CARenewalThreshold},
+		{"indexer", o.GetNodeValidity(), o.GetRenewalThreshold(), &o.RenewalThreshold},
+		{"admin", o.GetAdminValidity(), o.GetAdminRenewalThreshold(), &o.AdminRenewalThreshold},
+		{"dashboard", o.GetDashboardValidity(), o.GetDashboardRenewalThreshold(), &o.DashboardRenewalThreshold},
+		{"filebeat", o.GetFilebeatValidity(), o.GetFilebeatRenewalThreshold(), &o.FilebeatRenewalThreshold},
+	}
+	var msgs []string
+	for _, p := range pairs {
+		if p.threshold < p.validity {
+			continue
+		}
+		*p.set = p.validity / 3
+		msgs = append(msgs, fmt.Sprintf("%s renewal threshold %s is not shorter than the validity %s: using %s",
+			p.name, FormatCertDuration(p.threshold), FormatCertDuration(p.validity), FormatCertDuration(*p.set)))
+	}
+	return msgs
 }

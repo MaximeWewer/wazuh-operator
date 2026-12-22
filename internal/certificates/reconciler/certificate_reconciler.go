@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -200,6 +202,12 @@ func (r *CertificateReconciler) getCertOptions(cluster *wazuhv1.WazuhCluster) *c
 		}
 	}
 
+	for _, msg := range opts.ClampRenewalThresholds() {
+		logf.Log.WithName("certificates").Info(msg, "cluster", cluster.Name, "namespace", cluster.Namespace)
+		if r.EventRecorder != nil {
+			r.EventRecorder.Event(cluster, corev1.EventTypeWarning, "CertRenewalThresholdClamped", msg)
+		}
+	}
 	return opts
 }
 
@@ -243,8 +251,11 @@ func (r *CertificateReconciler) ReconcileWithHashes(ctx context.Context, cluster
 		return nil, fmt.Errorf("failed to reconcile CA: %w", err)
 	}
 
-	caResult := caReconcileResult.CAResult
 	caRenewed := caReconcileResult.Renewed
+	caResult, err := r.loadCABundle(ctx, cluster, caReconcileResult.CAResult)
+	if err != nil {
+		return nil, err
+	}
 
 	// A CA renewal waiting for its maintenance window does not hold back the other
 	// certificates: the current CA is still valid, so a leaf that comes due is

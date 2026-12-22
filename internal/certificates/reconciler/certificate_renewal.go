@@ -39,7 +39,7 @@ import (
 )
 
 // reconcileManagerCerts reconciles manager node certificates
-func (r *CertificateReconciler) reconcileManagerCerts(ctx context.Context, cluster *wazuhv1.WazuhCluster, caResult *certificates.CAResult, certOpts *certificates.CertificateOptions) error {
+func (r *CertificateReconciler) reconcileManagerCerts(ctx context.Context, cluster *wazuhv1.WazuhCluster, caResult *caBundle, certOpts *certificates.CertificateOptions) error {
 	log := logf.FromContext(ctx)
 
 	// Generate SANs for manager nodes
@@ -68,7 +68,7 @@ func (r *CertificateReconciler) reconcileManagerCerts(ctx context.Context, clust
 
 // reconcileIndexerCerts reconciles indexer certificates
 // Returns whether the certificates were renewed (true) or already valid (false)
-func (r *CertificateReconciler) reconcileIndexerCerts(ctx context.Context, cluster *wazuhv1.WazuhCluster, caResult *certificates.CAResult, certOpts *certificates.CertificateOptions) (bool, error) {
+func (r *CertificateReconciler) reconcileIndexerCerts(ctx context.Context, cluster *wazuhv1.WazuhCluster, caResult *caBundle, certOpts *certificates.CertificateOptions) (bool, error) {
 	sans := certificates.GenerateClusterIndexerSANs(cluster)
 
 	secretName := constants.IndexerCertsName(cluster.Name)
@@ -76,7 +76,7 @@ func (r *CertificateReconciler) reconcileIndexerCerts(ctx context.Context, clust
 }
 
 // reconcileDashboardCerts reconciles dashboard certificates
-func (r *CertificateReconciler) reconcileDashboardCerts(ctx context.Context, cluster *wazuhv1.WazuhCluster, caResult *certificates.CAResult, certOpts *certificates.CertificateOptions) error {
+func (r *CertificateReconciler) reconcileDashboardCerts(ctx context.Context, cluster *wazuhv1.WazuhCluster, caResult *caBundle, certOpts *certificates.CertificateOptions) error {
 	log := logf.FromContext(ctx)
 	secretName := constants.DashboardCertsName(cluster.Name)
 
@@ -105,14 +105,14 @@ func (r *CertificateReconciler) reconcileDashboardCerts(ctx context.Context, clu
 				r.emitCertificateDomainMismatchEvent(cluster, secretName, dns.ClusterDomain())
 				// Fall through to regenerate certificate
 			} else {
-				needsRenewal := certOpts.ShouldRenewDashboard(certResult)
+				needsRenewal := caResult.needsRenewal(certOpts.ShouldRenewDashboard(certResult), certResult.Certificate)
 				if needsRenewal {
 					log.Info("Dashboard certificate needs renewal", "name", secretName, "daysUntilExpiry", certResult.DaysUntilExpiry(), "renewalThreshold", certificates.FormatCertDuration(certOpts.GetDashboardRenewalThreshold()))
 					// Emit event before starting renewal
 					r.emitTypedCertRenewingEvent(cluster, CertEventTypeDashboard, secretName)
 				}
 				if !needsRenewal {
-					return nil
+					return r.refreshTrust(ctx, found, caResult)
 				}
 			}
 		}
@@ -140,7 +140,7 @@ func (r *CertificateReconciler) reconcileDashboardCerts(ctx context.Context, clu
 	dashboardConfig.KeyAlgorithm = certOpts.KeyAlgorithm
 	dashboardConfig.ECDSACurve = certOpts.ECDSACurve
 
-	certResult, err := certificates.GenerateDashboardCert(dashboardConfig, caResult)
+	certResult, err := certificates.GenerateDashboardCert(dashboardConfig, caResult.CAResult)
 	if err != nil {
 		duration := time.Since(renewalStart).Seconds()
 		metrics.RecordCertificateRenewal(cluster.Name, cluster.Namespace, constants.CertComponentDashboard, "failure", duration)
@@ -163,7 +163,7 @@ func (r *CertificateReconciler) reconcileDashboardCerts(ctx context.Context, clu
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{
-			constants.SecretKeyCACert:  caResult.CertificatePEM,
+			constants.SecretKeyCACert:  caResult.trustPEM,
 			constants.SecretKeyTLSCert: certResult.CertificatePEM,
 			constants.SecretKeyTLSKey:  certResult.PrivateKeyPEM,
 		},
@@ -205,7 +205,7 @@ func (r *CertificateReconciler) reconcileDashboardCerts(ctx context.Context, clu
 }
 
 // reconcileFilebeatCerts reconciles filebeat certificates
-func (r *CertificateReconciler) reconcileFilebeatCerts(ctx context.Context, cluster *wazuhv1.WazuhCluster, caResult *certificates.CAResult, certOpts *certificates.CertificateOptions) error {
+func (r *CertificateReconciler) reconcileFilebeatCerts(ctx context.Context, cluster *wazuhv1.WazuhCluster, caResult *caBundle, certOpts *certificates.CertificateOptions) error {
 	log := logf.FromContext(ctx)
 	secretName := constants.FilebeatCertsName(cluster.Name)
 
@@ -234,14 +234,14 @@ func (r *CertificateReconciler) reconcileFilebeatCerts(ctx context.Context, clus
 				r.emitCertificateDomainMismatchEvent(cluster, secretName, dns.ClusterDomain())
 				// Fall through to regenerate certificate
 			} else {
-				needsRenewal := certOpts.ShouldRenewFilebeat(certResult)
+				needsRenewal := caResult.needsRenewal(certOpts.ShouldRenewFilebeat(certResult), certResult.Certificate)
 				if needsRenewal {
 					log.Info("Filebeat certificate needs renewal", "name", secretName, "daysUntilExpiry", certResult.DaysUntilExpiry(), "renewalThreshold", certificates.FormatCertDuration(certOpts.GetFilebeatRenewalThreshold()))
 					// Emit event before starting renewal
 					r.emitTypedCertRenewingEvent(cluster, CertEventTypeFilebeat, secretName)
 				}
 				if !needsRenewal {
-					return nil
+					return r.refreshTrust(ctx, found, caResult)
 				}
 			}
 		}
@@ -274,7 +274,7 @@ func (r *CertificateReconciler) reconcileFilebeatCerts(ctx context.Context, clus
 	filebeatConfig.KeyAlgorithm = certOpts.KeyAlgorithm
 	filebeatConfig.ECDSACurve = certOpts.ECDSACurve
 
-	certResult, err := certificates.GenerateFilebeatCert(filebeatConfig, caResult)
+	certResult, err := certificates.GenerateFilebeatCert(filebeatConfig, caResult.CAResult)
 	if err != nil {
 		duration := time.Since(renewalStart).Seconds()
 		metrics.RecordCertificateRenewal(cluster.Name, cluster.Namespace, constants.CertComponentFilebeat, "failure", duration)
@@ -297,7 +297,7 @@ func (r *CertificateReconciler) reconcileFilebeatCerts(ctx context.Context, clus
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{
-			constants.SecretKeyCACert:  caResult.CertificatePEM,
+			constants.SecretKeyCACert:  caResult.trustPEM,
 			constants.SecretKeyTLSCert: certResult.CertificatePEM,
 			constants.SecretKeyTLSKey:  certResult.PrivateKeyPEM,
 		},
@@ -339,7 +339,7 @@ func (r *CertificateReconciler) reconcileFilebeatCerts(ctx context.Context, clus
 }
 
 // reconcileAdminCerts reconciles admin certificates
-func (r *CertificateReconciler) reconcileAdminCerts(ctx context.Context, cluster *wazuhv1.WazuhCluster, caResult *certificates.CAResult, certOpts *certificates.CertificateOptions) error {
+func (r *CertificateReconciler) reconcileAdminCerts(ctx context.Context, cluster *wazuhv1.WazuhCluster, caResult *caBundle, certOpts *certificates.CertificateOptions) error {
 	log := logf.FromContext(ctx)
 	secretName := constants.AdminCertsName(cluster.Name)
 
@@ -368,13 +368,16 @@ func (r *CertificateReconciler) reconcileAdminCerts(ctx context.Context, cluster
 				r.emitCertificateDomainMismatchEvent(cluster, secretName, dns.ClusterDomain())
 				// Fall through to regenerate certificate
 			} else {
-				needsRenewal := certOpts.ShouldRenewAdmin(certResult)
+				needsRenewal := caResult.needsRenewal(certOpts.ShouldRenewAdmin(certResult), certResult.Certificate)
 				if needsRenewal {
 					log.Info("Admin certificate needs renewal", "name", secretName, "daysUntilExpiry", certResult.DaysUntilExpiry(), "renewalThreshold", certificates.FormatCertDuration(certOpts.GetAdminRenewalThreshold()))
 					// Emit event before starting renewal
 					r.emitTypedCertRenewingEvent(cluster, CertEventTypeAdmin, secretName)
 				}
 				if !needsRenewal {
+					if err := r.refreshTrust(ctx, found, caResult); err != nil {
+						return err
+					}
 					// Migrate existing admin key to PKCS#8 to guarantee securityadmin.sh compatibility.
 					return r.migrateKeyToPKCS8(ctx, found)
 				}
@@ -402,7 +405,7 @@ func (r *CertificateReconciler) reconcileAdminCerts(ctx context.Context, cluster
 	adminConfig.KeyAlgorithm = certOpts.KeyAlgorithm
 	adminConfig.ECDSACurve = certOpts.ECDSACurve
 
-	certResult, err := certificates.GenerateAdminCert(adminConfig, caResult)
+	certResult, err := certificates.GenerateAdminCert(adminConfig, caResult.CAResult)
 	if err != nil {
 		duration := time.Since(renewalStart).Seconds()
 		metrics.RecordCertificateRenewal(cluster.Name, cluster.Namespace, constants.CertComponentAdmin, "failure", duration)
@@ -425,7 +428,7 @@ func (r *CertificateReconciler) reconcileAdminCerts(ctx context.Context, cluster
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{
-			constants.SecretKeyCACert:  caResult.CertificatePEM,
+			constants.SecretKeyCACert:  caResult.trustPEM,
 			constants.SecretKeyTLSCert: certResult.CertificatePEM,
 			constants.SecretKeyTLSKey:  certResult.PrivateKeyPEM,
 		},
@@ -467,13 +470,13 @@ func (r *CertificateReconciler) reconcileAdminCerts(ctx context.Context, cluster
 }
 
 // reconcileNodeCert reconciles a node certificate
-func (r *CertificateReconciler) reconcileNodeCert(ctx context.Context, cluster *wazuhv1.WazuhCluster, secretName, componentName string, sans []string, caResult *certificates.CAResult, certOpts *certificates.CertificateOptions) error {
+func (r *CertificateReconciler) reconcileNodeCert(ctx context.Context, cluster *wazuhv1.WazuhCluster, secretName, componentName string, sans []string, caResult *caBundle, certOpts *certificates.CertificateOptions) error {
 	_, err := r.reconcileNodeCertWithRenewalStatus(ctx, cluster, secretName, componentName, sans, caResult, certOpts)
 	return err
 }
 
 // reconcileNodeCertWithRenewalStatus reconciles a node certificate and returns whether it was renewed
-func (r *CertificateReconciler) reconcileNodeCertWithRenewalStatus(ctx context.Context, cluster *wazuhv1.WazuhCluster, secretName, componentName string, sans []string, caResult *certificates.CAResult, certOpts *certificates.CertificateOptions) (bool, error) {
+func (r *CertificateReconciler) reconcileNodeCertWithRenewalStatus(ctx context.Context, cluster *wazuhv1.WazuhCluster, secretName, componentName string, sans []string, caResult *caBundle, certOpts *certificates.CertificateOptions) (bool, error) {
 	log := logf.FromContext(ctx)
 
 	// Manager certs (the API served on 55000) need a 127.0.0.1 IP SAN so in-pod
@@ -522,12 +525,15 @@ func (r *CertificateReconciler) reconcileNodeCertWithRenewalStatus(ctx context.C
 				// Fall through to regenerate certificate
 			} else {
 				// Check if certificate needs renewal due to expiry
-				needsRenewal := certOpts.ShouldRenewNode(certResult)
+				needsRenewal := caResult.needsRenewal(certOpts.ShouldRenewNode(certResult), certResult.Certificate)
 				if needsRenewal {
 					log.Info("Node certificate needs renewal", "name", secretName, "component", componentName, "daysUntilExpiry", certResult.DaysUntilExpiry(), "renewalThreshold", certificates.FormatCertDuration(certOpts.GetRenewalThreshold()))
 					r.emitTypedCertRenewingEvent(cluster, CertEventTypeNode, secretName)
 				}
 				if !needsRenewal {
+					if err := r.refreshTrust(ctx, found, caResult); err != nil {
+						return false, err
+					}
 					// Certificate is still valid, no renewal. An indexer key generated in PKCS#1
 					// by an older operator is rewritten in PKCS#8, which the 4.14+ indexer
 					// requires; the same key in another encoding needs no pod restart.
@@ -566,7 +572,7 @@ func (r *CertificateReconciler) reconcileNodeCertWithRenewalStatus(ctx context.C
 	nodeConfig.KeyAlgorithm = certOpts.KeyAlgorithm
 	nodeConfig.ECDSACurve = certOpts.ECDSACurve
 
-	certResult, err := certificates.GenerateNodeCert(nodeConfig, caResult)
+	certResult, err := certificates.GenerateNodeCert(nodeConfig, caResult.CAResult)
 	if err != nil {
 		duration := time.Since(renewalStart).Seconds()
 		metrics.RecordCertificateRenewal(cluster.Name, cluster.Namespace, componentName, "failure", duration)
@@ -589,7 +595,7 @@ func (r *CertificateReconciler) reconcileNodeCertWithRenewalStatus(ctx context.C
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{
-			constants.SecretKeyCACert:  caResult.CertificatePEM,
+			constants.SecretKeyCACert:  caResult.trustPEM,
 			constants.SecretKeyTLSCert: certResult.CertificatePEM,
 			constants.SecretKeyTLSKey:  certResult.PrivateKeyPEM,
 		},

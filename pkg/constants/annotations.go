@@ -105,6 +105,10 @@ const (
 	// the pods could have picked it up.
 	AnnotationCertsUpdatedAt = "wazuh.com/certs-updated-at"
 
+	// AnnotationCARotatedAt records (RFC 3339), on the CA Secret, when the operator last
+	// replaced its CA.
+	AnnotationCARotatedAt = "wazuh.com/ca-rotated-at"
+
 	// AnnotationCAUpdatedAt records (RFC 3339) when the operator last copied a new
 	// user-provided CA into a component certs Secret.
 	AnnotationCAUpdatedAt = "wazuh.com/ca-updated-at"

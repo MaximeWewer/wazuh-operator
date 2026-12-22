@@ -392,11 +392,9 @@ func TestCertificateOptions_MinuteGranularity(t *testing.T) {
 		t.Fatalf("failed to generate short-lived node cert: %v", err)
 	}
 
-	nodeValidity := node.Certificate.NotAfter.Sub(node.Certificate.NotBefore)
-	expectedNodeMin := 2*time.Hour - time.Second
-	expectedNodeMax := 2*time.Hour + time.Second
-	if nodeValidity < expectedNodeMin || nodeValidity > expectedNodeMax {
-		t.Errorf("expected node validity ~2h, got %v", nodeValidity)
+	// The 10-minute CA caps the 2-hour certificate it signs.
+	if !node.Certificate.NotAfter.Equal(ca.Certificate.NotAfter) {
+		t.Errorf("node NotAfter = %v, want the CA expiry %v", node.Certificate.NotAfter, ca.Certificate.NotAfter)
 	}
 }
 
@@ -421,5 +419,18 @@ func TestCertificateOptions_RenewalWithMinuteThreshold(t *testing.T) {
 	opts.CARenewalThreshold = 2 * time.Minute
 	if opts.ShouldRenewCA(ca) {
 		t.Error("ShouldRenewCA() should return false when 2m threshold < 5m remaining")
+	}
+}
+
+func TestClampRenewalThresholds(t *testing.T) {
+	o := DefaultCertificateOptions()
+	o.NodeValidity = 30 * 24 * time.Hour
+	o.RenewalThreshold = 30 * 24 * time.Hour
+	msgs := o.ClampRenewalThresholds()
+	if len(msgs) != 1 || o.GetRenewalThreshold() != 10*24*time.Hour {
+		t.Fatalf("threshold = %v, messages %v; want 10d and one message", o.GetRenewalThreshold(), msgs)
+	}
+	if msgs := DefaultCertificateOptions().ClampRenewalThresholds(); len(msgs) != 0 {
+		t.Fatalf("defaults clamped: %v", msgs)
 	}
 }

@@ -248,6 +248,8 @@ The operator renews certificates before they expire, based on the thresholds:
 - Indexer, admin, dashboard and Filebeat certificates: renewed when their `*RenewalThreshold` remains before expiry
 - CA certificate: renewed when `caRenewalThreshold` remains before expiry
 
+A threshold must be shorter than its validity. A longer one is lowered to a third of the validity, with a `CertRenewalThresholdClamped` warning event, because the certificate would otherwise be issued again on every reconciliation. No certificate outlives the CA that signs it: its expiry is capped at the CA expiry.
+
 ### Manual Renewal
 
 To force a renewal, delete the certificate Secret:
@@ -260,11 +262,12 @@ The operator regenerates the certificates on the next reconciliation.
 
 ### CA Renewal Impact
 
-A CA renewal restarts pods, because every component must reload its trust store:
+A CA renewal happens in two steps, so that no component meets a certificate it does not trust:
 
-- All indexer pods are rolled, one nodePool at a time.
-- Dashboard pods are rolled.
-- Manager pods are updated.
+1. The new CA replaces the old one in `<cluster>-ca`, which keeps the old CA under `ca-previous.crt`. Every certificate Secret gets both CAs in `ca.crt`, and the pods restart to load that bundle: all indexer pods are rolled, one nodePool at a time, and the dashboard and manager pods are updated. The certificates themselves do not change yet.
+2. Once every pod has restarted with the bundle, the operator re-signs all certificates with the new CA, and the pods restart again to load them. If a pod has not restarted after 24 hours, or 7 days before the old CA expires, the operator re-signs anyway.
+
+The old CA stays in the bundle until it expires. It is then removed, inside a maintenance window when some are set.
 
 To control when these restarts happen, set `tls.caMaintenance`: `autoRestart` (default `true`), `maintenanceWindows` (cron `schedule`, `duration`, `timezone`) and `maxWaitDuration` (default `7d`).
 

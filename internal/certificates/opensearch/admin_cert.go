@@ -115,6 +115,10 @@ func GenerateAdminCert(config *AdminCertConfig, ca *certcommon.CAResult) (*Admin
 
 	notBefore := time.Now()
 	notAfter := notBefore.Add(config.Validity)
+	// A certificate cannot outlive the CA that signs it.
+	if notAfter.After(ca.Certificate.NotAfter) {
+		notAfter = ca.Certificate.NotAfter
+	}
 
 	template := &x509.Certificate{
 		SerialNumber: serialNumber,
