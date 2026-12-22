@@ -26,6 +26,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -85,6 +86,10 @@ type IndexerReconciler struct {
 	osClient *api.Client
 	// fixedOSClient, when set (tests), is used instead of a client from the factory.
 	fixedOSClient *api.Client
+	// certProber reads the certificate indexer pods serve; nil dials them over TLS.
+	certProber ServedCertProber
+	// certVerified maps a StatefulSet (namespace/name) to the certs Secret hash all its pods run.
+	certVerified sync.Map
 }
 
 // NewIndexerReconciler creates a new IndexerReconciler
@@ -140,7 +145,7 @@ func (r *IndexerReconciler) Reconcile(ctx context.Context, cluster *wazuhv1.Wazu
 	if isAdvancedMode {
 		// Advanced topology mode: reconcile nodePools
 		log.Info("Reconciling indexer in advanced topology mode", "nodePools", len(cluster.Spec.Indexer.NodePools))
-		if err := r.reconcileAdvancedMode(ctx, cluster); err != nil {
+		if err := r.reconcileAdvancedMode(ctx, cluster, IndexerCertRollout{}); err != nil {
 			return err
 		}
 		// Reconcile PDB for advanced mode (covers all indexer pods across nodePools)
@@ -1008,9 +1013,10 @@ type IndexerReconcileResult struct {
 	Error error
 }
 
-// ReconcileNonBlocking reconciles the OpenSearch Indexer without blocking on rollouts
+// ReconcileNonBlocking reconciles the OpenSearch Indexer without blocking on rollouts.
+// Each indexer StatefulSet whose pods run an outdated certificate is rolled (see certs).
 // Returns a pending rollout that should be tracked and monitored by the caller
-func (r *IndexerReconciler) ReconcileNonBlocking(ctx context.Context, cluster *wazuhv1.WazuhCluster, certHash string) (result IndexerReconcileResult) {
+func (r *IndexerReconciler) ReconcileNonBlocking(ctx context.Context, cluster *wazuhv1.WazuhCluster, certs IndexerCertRollout) (result IndexerReconcileResult) {
 	ctx, span := telemetry.Tracer().Start(ctx, "IndexerReconciler.ReconcileNonBlocking",
 		telemetry.WithAttributes(
 			attribute.String("resource.name", cluster.Name),
@@ -1038,7 +1044,7 @@ func (r *IndexerReconciler) ReconcileNonBlocking(ctx context.Context, cluster *w
 	}
 
 	if cluster.Spec.Indexer != nil && cluster.Spec.Indexer.IsAdvancedMode() {
-		return r.reconcileAdvancedModeNonBlocking(ctx, cluster)
+		return r.reconcileAdvancedModeNonBlocking(ctx, cluster, certs)
 	}
 
 	// Reconcile ConfigMap
@@ -1052,7 +1058,7 @@ func (r *IndexerReconciler) ReconcileNonBlocking(ctx context.Context, cluster *w
 	}
 
 	// Reconcile StatefulSet with cert hash (non-blocking)
-	pendingRollout, err := r.reconcileStatefulSetNonBlocking(ctx, cluster, certHash)
+	pendingRollout, err := r.reconcileStatefulSetNonBlocking(ctx, cluster, certs)
 	if err != nil {
 		return IndexerReconcileResult{Error: fmt.Errorf("failed to reconcile indexer statefulset: %w", err)}
 	}
@@ -1072,7 +1078,7 @@ func (r *IndexerReconciler) ReconcileNonBlocking(ctx context.Context, cluster *w
 // Services the dashboard and filebeat connect to (their selector covers every pool's pods).
 // The simple-mode StatefulSet is not reconciled: an empty one an earlier operator created
 // next to the pools is deleted.
-func (r *IndexerReconciler) reconcileAdvancedModeNonBlocking(ctx context.Context, cluster *wazuhv1.WazuhCluster) IndexerReconcileResult {
+func (r *IndexerReconciler) reconcileAdvancedModeNonBlocking(ctx context.Context, cluster *wazuhv1.WazuhCluster, certs IndexerCertRollout) IndexerReconcileResult {
 	log := logf.FromContext(ctx)
 	log.Info("Reconciling indexer in advanced topology mode", "nodePools", len(cluster.Spec.Indexer.NodePools))
 
@@ -1082,7 +1088,7 @@ func (r *IndexerReconciler) reconcileAdvancedModeNonBlocking(ctx context.Context
 	if err := r.deleteEmptySimpleModeStatefulSet(ctx, cluster); err != nil {
 		log.Error(err, "Failed to delete the empty simple-mode indexer StatefulSet")
 	}
-	if err := r.reconcileAdvancedMode(ctx, cluster); err != nil {
+	if err := r.reconcileAdvancedMode(ctx, cluster, certs); err != nil {
 		return IndexerReconcileResult{Error: err}
 	}
 	if err := r.reconcileIndexerPDB(ctx, cluster); err != nil {
@@ -1123,7 +1129,7 @@ func (r *IndexerReconciler) deleteEmptySimpleModeStatefulSet(ctx context.Context
 
 // reconcileStatefulSetNonBlocking reconciles the indexer StatefulSet without blocking on rollout
 // Returns a PendingRollout if a rollout was initiated, nil otherwise
-func (r *IndexerReconciler) reconcileStatefulSetNonBlocking(ctx context.Context, cluster *wazuhv1.WazuhCluster, certHash string) (*utils.PendingRollout, error) {
+func (r *IndexerReconciler) reconcileStatefulSetNonBlocking(ctx context.Context, cluster *wazuhv1.WazuhCluster, certs IndexerCertRollout) (*utils.PendingRollout, error) {
 	log := logf.FromContext(ctx)
 
 	// Extract spec values for hash computation
@@ -1352,6 +1358,15 @@ func (r *IndexerReconciler) reconcileStatefulSetNonBlocking(ctx context.Context,
 		stsBuilder.WithImagePullSecrets(imagePullSecrets)
 	}
 
+	// Cert hash: the current value, or the Secret's when the pods run an outdated certificate.
+	var existing *appsv1.StatefulSet
+	current := &appsv1.StatefulSet{}
+	if err := r.Get(ctx, types.NamespacedName{Name: constants.IndexerName(cluster.Name), Namespace: cluster.Namespace}, current); err == nil {
+		existing = current
+	} else if !errors.IsNotFound(err) {
+		return nil, fmt.Errorf("failed to get indexer statefulset: %w", err)
+	}
+	certHash := r.certHashForStatefulSet(ctx, cluster, existing, &certRollState{certs: certs, allowed: true})
 	if certHash != "" {
 		stsBuilder.WithCertHash(certHash)
 	}
@@ -2925,7 +2940,7 @@ func (r *IndexerReconciler) updateIndexerExpansionStatus(ctx context.Context, cl
 
 // reconcileAdvancedMode reconciles the indexer in advanced topology mode
 // This creates separate StatefulSets, Services, and ConfigMaps for each nodePool
-func (r *IndexerReconciler) reconcileAdvancedMode(ctx context.Context, cluster *wazuhv1.WazuhCluster) error {
+func (r *IndexerReconciler) reconcileAdvancedMode(ctx context.Context, cluster *wazuhv1.WazuhCluster, certs IndexerCertRollout) error {
 	log := logf.FromContext(ctx)
 
 	// Initialize nodePool statuses if needed
@@ -2939,6 +2954,9 @@ func (r *IndexerReconciler) reconcileAdvancedMode(ctx context.Context, cluster *
 	// Build discovery hosts and initial master nodes (pointing to cluster_manager pools)
 	discoveryHosts, initialMasterNodes := r.buildDiscoveryConfig(cluster)
 
+	// A certificate rollout rolls one pool at a time.
+	certState := &certRollState{certs: certs, allowed: certs.Hash != "" && !r.anyNodePoolRollingOut(ctx, cluster)}
+
 	// Reconcile each nodePool
 	for _, pool := range cluster.Spec.Indexer.NodePools {
 		log.V(1).Info("Reconciling nodePool", "pool", pool.Name, "replicas", pool.Replicas)
@@ -2946,7 +2964,7 @@ func (r *IndexerReconciler) reconcileAdvancedMode(ctx context.Context, cluster *
 		// Update status to indicate reconciliation in progress
 		r.updateNodePoolStatus(cluster, pool.Name, wazuhv1.NodePoolPhaseCreating, "Reconciling nodePool")
 
-		if err := r.reconcileSingleNodePool(ctx, cluster, &pool, discoveryHosts, initialMasterNodes); err != nil {
+		if err := r.reconcileSingleNodePool(ctx, cluster, &pool, discoveryHosts, initialMasterNodes, certState); err != nil {
 			r.updateNodePoolStatus(cluster, pool.Name, wazuhv1.NodePoolPhaseFailed, err.Error())
 			if r.Recorder != nil {
 				r.Recorder.Event(cluster, corev1.EventTypeWarning, "NodePoolReconcileFailed",
@@ -2985,6 +3003,7 @@ func (r *IndexerReconciler) reconcileSingleNodePool(
 	pool *wazuhv1.IndexerNodePoolSpec,
 	discoveryHosts []string,
 	initialMasterNodes []string,
+	certState *certRollState,
 ) error {
 	log := logf.FromContext(ctx)
 
@@ -2999,7 +3018,7 @@ func (r *IndexerReconciler) reconcileSingleNodePool(
 	}
 
 	// 3. Reconcile StatefulSet for this nodePool
-	if err := r.reconcileNodePoolStatefulSet(ctx, cluster, pool); err != nil {
+	if err := r.reconcileNodePoolStatefulSet(ctx, cluster, pool, certState); err != nil {
 		return fmt.Errorf("failed to reconcile statefulset: %w", err)
 	}
 
@@ -3094,6 +3113,7 @@ func (r *IndexerReconciler) reconcileNodePoolStatefulSet(
 	ctx context.Context,
 	cluster *wazuhv1.WazuhCluster,
 	pool *wazuhv1.IndexerNodePoolSpec,
+	certState *certRollState,
 ) error {
 	log := logf.FromContext(ctx)
 
@@ -3207,6 +3227,12 @@ func (r *IndexerReconciler) reconcileNodePoolStatefulSet(
 		}
 	}
 
+	certHash, err := r.nodePoolCertHash(ctx, cluster, pool.Name, certState)
+	if err != nil {
+		return err
+	}
+	stsBuilder.WithCertHash(certHash)
+
 	sts := stsBuilder.Build()
 
 	// Stamp a hash of the rendered pod template so drift the replica / config /
@@ -3225,7 +3251,7 @@ func (r *IndexerReconciler) reconcileNodePoolStatefulSet(
 
 	// Check if StatefulSet exists
 	found := &appsv1.StatefulSet{}
-	err := r.Get(ctx, types.NamespacedName{Name: sts.Name, Namespace: sts.Namespace}, found)
+	err = r.Get(ctx, types.NamespacedName{Name: sts.Name, Namespace: sts.Namespace}, found)
 	if err != nil && errors.IsNotFound(err) {
 		log.Info("Creating nodePool StatefulSet", "name", sts.Name, "pool", pool.Name, "replicas", pool.Replicas)
 		if err := r.Create(ctx, sts); err != nil {
@@ -3353,6 +3379,23 @@ func (r *IndexerReconciler) reconcileNodePoolStatefulSet(
 	}
 
 	return nil
+}
+
+// nodePoolCertHash returns the cert-hash annotation of a nodePool's pod template (see
+// certHashForStatefulSet).
+func (r *IndexerReconciler) nodePoolCertHash(ctx context.Context, cluster *wazuhv1.WazuhCluster, poolName string, certState *certRollState) (string, error) {
+	if certState == nil {
+		certState = &certRollState{}
+	}
+	found := &appsv1.StatefulSet{}
+	key := types.NamespacedName{Name: constants.IndexerNodePoolName(cluster.Name, poolName), Namespace: cluster.Namespace}
+	if err := r.Get(ctx, key, found); err != nil {
+		if !errors.IsNotFound(err) {
+			return "", fmt.Errorf("failed to get statefulset: %w", err)
+		}
+		found = nil
+	}
+	return r.certHashForStatefulSet(ctx, cluster, found, certState), nil
 }
 
 // checkNodePoolScaleDownDrain checks if drain is needed and handles it for nodePool scale-down

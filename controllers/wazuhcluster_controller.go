@@ -456,35 +456,20 @@ func (r *WazuhClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 
 	// 3. Reconcile Indexer
-	// OpenSearch supports hot reload of ALL certificates (node + CA) via plugins.security.ssl_cert_reload_enabled.
-	// See PR: https://github.com/opensearch-project/security/pull/4880
-	// The key requirement is that certificates must be mounted as a directory (not with subPath)
-	// so that Kubernetes can update the files when Secrets change.
-	// This is already configured in the indexer StatefulSet.
-	//
-	// For OpenSearch 2.19+ (Wazuh 4.14+): Automatic hot reload via file watching
-	// For OpenSearch 2.13-2.18 (Wazuh 4.9-4.11): Requires API call after cert renewal
-	//
-	// The indexer needs to restart when:
-	// 1. CA was renewed (hot reload doesn't work for CA changes)
-	// 2. Hot reload API call failed (e.g., cert already expired before API could be called)
-	indexerCertHash := ""
+	// The indexer reconciler rolls, pool by pool, the StatefulSets whose pods still serve an
+	// outdated certificate once hot reload had its grace period; a renewed CA rolls them at once.
+	var indexerCerts opensearchreconciler.IndexerCertRollout
 	if certHashes != nil {
-		// Restart needed if CA was renewed (hot reload doesn't work for CA)
-		// OR if hot reload failed (API couldn't connect due to expired cert)
-		if certHashes.CARenewed || (certHashes.IndexerCertsRenewed && certHashes.HotReloadError != nil) {
-			indexerCertHash = certHashes.IndexerCertHash
-			if certHashes.CARenewed {
-				log.Info("CA was renewed - indexer will restart to reload trust store")
-			} else {
-				log.Info("Hot reload failed - indexer will restart", "error", certHashes.HotReloadError)
-			}
+		indexerCerts.Hash = certHashes.IndexerCertHash
+		indexerCerts.Force = certHashes.CARenewed
+		if certHashes.CARenewed {
+			log.Info("CA was renewed - indexer will restart to reload trust store")
 		}
 	}
 	// A blocked topology migration leaves the indexer as it is (status.indexerMigration says why).
 	var indexerResult opensearchreconciler.IndexerReconcileResult
 	if !migration.SkipIndexer {
-		indexerResult = r.IndexerReconciler.ReconcileNonBlocking(ctx, cluster, indexerCertHash)
+		indexerResult = r.IndexerReconciler.ReconcileNonBlocking(ctx, cluster, indexerCerts)
 	}
 	if indexerResult.Error != nil {
 		log.Error(indexerResult.Error, "Failed to reconcile Indexer")

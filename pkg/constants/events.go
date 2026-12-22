@@ -122,6 +122,10 @@ const (
 	// EventReasonCertificateHotReloadFallback indicates fallback to rolling restart was triggered
 	// because hot reload failed
 	EventReasonCertificateHotReloadFallback = "CertificateHotReloadFallback"
+
+	// EventReasonIndexerCertificateRollout indicates indexer pods run an outdated certificate
+	// and their StatefulSet is rolled
+	EventReasonIndexerCertificateRollout = "IndexerCertificateRollout"
 )
 
 // CA Certificate lifecycle event reasons
