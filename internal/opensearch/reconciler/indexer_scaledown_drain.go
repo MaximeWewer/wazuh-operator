@@ -435,7 +435,10 @@ func (r *IndexerReconciler) advanceDrain(ctx context.Context, cluster *wazuhv1.W
 		return true, nil
 
 	default:
-		r.holdScaleDown(ctx, cluster, status, t.label, fmt.Sprintf("drain phase %s", status.Phase))
+		// A phase this drain does not use (RollingBack): start again from Idle.
+		phase := status.Phase
+		drainstate.Reset(status)
+		r.holdScaleDown(ctx, cluster, status, t.label, fmt.Sprintf("drain phase %s, starting again", phase))
 		return true, nil
 	}
 }
