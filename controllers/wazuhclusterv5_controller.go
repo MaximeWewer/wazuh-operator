@@ -24,6 +24,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
+
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
@@ -323,23 +325,32 @@ func (r *WazuhClusterV5Reconciler) reconcileObjects(ctx context.Context, c *wazu
 	if err := r.applySecret(ctx, c, n.CA(), "ca", func(map[string][]byte) (map[string][]byte, error) { return caData, nil }); err != nil {
 		return err
 	}
+	// After a CA rotation the pods first restart trusting both CAs; the leaves move to the
+	// new CA once they all have.
+	certSecrets := map[string]bool{n.IndexerCerts(): true, n.ManagerCerts(): true, n.DashboardCerts(): true}
+	ca5, err := wazuh5.NewTrust(ca, caData, func(since time.Time) (bool, error) {
+		return r.podsStartedSince(ctx, c, certSecrets, since)
+	})
+	if err != nil {
+		return err
+	}
 	var indexerCerts, managerCerts, dashboardCerts map[string][]byte
 	if err := r.applySecret(ctx, c, n.IndexerCerts(), wazuh5.ComponentIndexer, func(cur map[string][]byte) (map[string][]byte, error) {
-		d, _, err := wazuh5.IndexerCertData(ca, n, c.Namespace, cur)
+		d, _, err := wazuh5.IndexerCertData(ca5, n, c.Namespace, cur)
 		indexerCerts = d
 		return d, err
 	}); err != nil {
 		return err
 	}
 	if err := r.applySecret(ctx, c, n.ManagerCerts(), wazuh5.ComponentManager, func(cur map[string][]byte) (map[string][]byte, error) {
-		d, _, err := wazuh5.ManagerCertData(ca, n, c.Namespace, c.Spec.Manager.AgentAddresses, cur)
+		d, _, err := wazuh5.ManagerCertData(ca5, n, c.Namespace, c.Spec.Manager.AgentAddresses, cur)
 		managerCerts = d
 		return d, err
 	}); err != nil {
 		return err
 	}
 	if err := r.applySecret(ctx, c, n.DashboardCerts(), wazuh5.ComponentDashboard, func(cur map[string][]byte) (map[string][]byte, error) {
-		d, _, err := wazuh5.DashboardCertData(ca, n, c.Namespace, cur)
+		d, _, err := wazuh5.DashboardCertData(ca5, n, c.Namespace, cur)
 		dashboardCerts = d
 		return d, err
 	}); err != nil {
@@ -875,4 +886,40 @@ func (r *WazuhClusterV5Reconciler) applyIndexerSetup(ctx context.Context, c *waz
 		return nil, fmt.Errorf("configmap %s: %w", cm.Name, err)
 	}
 	return cm, nil
+}
+
+// podsStartedSince reports whether every running pod of c that mounts one of the
+// certificate Secrets started after since.
+func (r *WazuhClusterV5Reconciler) podsStartedSince(ctx context.Context, c *wazuhv1alpha1.WazuhClusterV5, secrets map[string]bool, since time.Time) (bool, error) {
+	pods := &corev1.PodList{}
+	if err := r.List(ctx, pods, client.InNamespace(c.Namespace), client.MatchingLabels{constants.LabelInstance: c.Name}); err != nil {
+		return false, err
+	}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if pod.Status.Phase != corev1.PodRunning || pod.DeletionTimestamp != nil || !mountsAnySecret(pod, secrets) {
+			continue
+		}
+		if pod.Status.StartTime == nil || pod.Status.StartTime.Before(&metav1.Time{Time: since}) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// mountsAnySecret reports whether pod mounts one of the named Secrets.
+func mountsAnySecret(pod *corev1.Pod, names map[string]bool) bool {
+	for _, v := range pod.Spec.Volumes {
+		if v.Secret != nil && names[v.Secret.SecretName] {
+			return true
+		}
+		if v.Projected != nil {
+			for _, src := range v.Projected.Sources {
+				if src.Secret != nil && names[src.Secret.Name] {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

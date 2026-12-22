@@ -43,8 +43,8 @@ func TestBuildAgentPurgeCronJob(t *testing.T) {
 	if strings.Contains(script, " -k") || strings.Contains(script, "--insecure") {
 		t.Error("the API must be verified")
 	}
-	if items := pod.Volumes[0].Secret.Items; len(items) != 1 || items[0].Key != KeyCACert {
-		t.Errorf("only the CA certificate may be mounted: %+v", items)
+	if v := pod.Volumes[0].Secret; v.SecretName != NamesFor(c.Name).ManagerCerts() || len(v.Items) != 1 || v.Items[0].Key != KeyRootCA {
+		t.Errorf("only the manager CA bundle may be mounted: %+v", v)
 	}
 
 	c.Spec.Manager.AgentPurge.DryRun = true

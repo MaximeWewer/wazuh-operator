@@ -109,10 +109,11 @@ func BuildAgentPurgeCronJob(c *wazuhv1alpha1.WazuhClusterV5) *batchv1.CronJob {
 									Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 								},
 							}},
-							// Only the CA certificate: the Secret holds the CA key too.
+							// The trust bundle of the manager certificates: during a CA rotation the
+							// API may still serve a certificate the previous CA signed.
 							Volumes: []corev1.Volume{{Name: "ca", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
-								SecretName: n.CA(), DefaultMode: new(int32(0o444)),
-								Items: []corev1.KeyToPath{{Key: KeyCACert, Path: KeyCACert}},
+								SecretName: n.ManagerCerts(), DefaultMode: new(int32(0o444)),
+								Items: []corev1.KeyToPath{{Key: KeyRootCA, Path: KeyCACert}},
 							}}}},
 						},
 					},

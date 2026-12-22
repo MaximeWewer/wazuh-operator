@@ -18,6 +18,8 @@ Wazuh 5 is a rewrite upstream, not an upgrade of 4.x. The operator therefore giv
 
 A `WazuhCluster` refuses a 5.x version, and a `WazuhCluster` and a `WazuhClusterV5` cannot share a name in one namespace.
 
+The operator issues the certificates of a `WazuhClusterV5` from its own CA, valid 10 years, and renews each certificate 30 days before it expires. It renews the CA 60 days before its expiry, in two steps: the pods first restart trusting both CAs, then the certificates are re-signed with the new CA and the pods restart again. The old CA stays trusted until it expires.
+
 ## Before you start
 
 - The operator is installed (see [Installation](installation.md)).

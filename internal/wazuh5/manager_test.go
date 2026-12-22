@@ -145,7 +145,7 @@ func TestManagerCertData(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := NamesFor("w")
-	data, changed, err := ManagerCertData(ca, n, "ns", []string{"agents.example.com", "203.0.113.7"}, nil)
+	data, changed, err := ManagerCertData(trustOf(ca), n, "ns", []string{"agents.example.com", "203.0.113.7"}, nil)
 	if err != nil || !changed {
 		t.Fatalf("first pass: %v %v", changed, err)
 	}
@@ -166,10 +166,10 @@ func TestManagerCertData(t *testing.T) {
 			t.Errorf("remoted: %v", err)
 		}
 	}
-	if _, changed, _ := ManagerCertData(ca, n, "ns", []string{"agents.example.com", "203.0.113.7"}, data); changed {
+	if _, changed, _ := ManagerCertData(trustOf(ca), n, "ns", []string{"agents.example.com", "203.0.113.7"}, data); changed {
 		t.Error("valid pairs must be kept")
 	}
-	if _, changed, _ := ManagerCertData(ca, n, "ns", []string{"agents.example.com", "203.0.113.8"}, data); !changed {
+	if _, changed, _ := ManagerCertData(trustOf(ca), n, "ns", []string{"agents.example.com", "203.0.113.8"}, data); !changed {
 		t.Error("a new agent address must renew the remoted pair")
 	}
 }

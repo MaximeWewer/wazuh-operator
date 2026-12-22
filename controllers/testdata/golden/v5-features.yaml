@@ -207,9 +207,9 @@ CronJob/golden-agent-purge:
               secret:
                 defaultMode: 292
                 items:
-                - key: ca.crt
+                - key: root-ca.pem
                   path: ca.crt
-                secretName: golden-ca
+                secretName: golden-manager-certs
         ttlSecondsAfterFinished: 86400
     schedule: 0 3 * * *
     successfulJobsHistoryLimit: 3
