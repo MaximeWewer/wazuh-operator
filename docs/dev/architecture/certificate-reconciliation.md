@@ -39,7 +39,7 @@ flowchart TD
     HASH["Returns: CertHashResult<br/>IndexerCertHash, ManagerMasterCertHash, ..."]
 
     subgraph CompRecon["2. Component Reconciliation"]
-        IR["IndexerReconciler.ReconcileWithCertHash<br/>Certs mounted as directory · Hot reload: API (4.9-4.11) or inotify (4.12+)<br/>Falls back to rolling update via cert-hash annotation"]
+        IR["IndexerReconciler.ReconcileNonBlocking<br/>Certs mounted as directory · Hot reload: API (4.9-4.11) or inotify (4.12+)<br/>Rolls each StatefulSet still serving an old certificate via cert-hash annotation"]
         CR["ClusterReconciler.ReconcileManagerWithCertHashes<br/>Updates Master and Worker StatefulSets with cert-hash annotation"]
         DR["DashboardReconciler.ReconcileWithCertHash<br/>Updates Deployment with cert-hash annotation · Triggers rolling update"]
         IR --> CR --> DR
@@ -98,7 +98,9 @@ type CertHashResult struct {
     ManagerMasterCertHash string
     ManagerWorkerCertHash string
     DashboardCertHash     string
-    FilebeatCertHash      string
+    AdminCertHash         string
+    CARenewed             bool
+    IndexerCertsRenewed   bool
 }
 ```
 
@@ -203,6 +205,18 @@ The operator supports two hot reload mechanisms depending on the Wazuh/OpenSearc
 Certificate files (`tls.crt`, `tls.key`, `ca.crt`) are mounted as a **directory** (without `subPath`) to enable Kubernetes automatic secret updates. When secrets are updated, kubelet automatically syncs the new files to the pod filesystem. If `subPath` were used, kubelet would not update the mounted files.
 
 Manager, worker, and dashboard components do not support hot reload and are restarted via cert-hash annotation changes.
+
+### Indexer Rollout Fallback
+
+**Location**: `internal/opensearch/reconciler/indexer_cert_rollout.go`
+
+The indexer reconciler never trusts the hot reload. For each indexer StatefulSet (simple mode, or each nodePool) it decides whether the pods run an outdated certificate:
+
+- A ready pod is dialed on port 9200; the leaf it serves is compared with `tls.crt` of `<cluster>-indexer-certs`.
+- A pod that cannot be dialed is stale if it started before the leaf's `NotBefore`.
+- A pod that started before the CA's `NotBefore` is stale at once (the trust store is not hot reloaded). A CA renewal also forces the rollout.
+
+Node certificate staleness only counts after `CertRolloutGracePeriod` (5 minutes after issuance), so a working hot reload restarts nothing. A stale StatefulSet gets the Secret hash in its `wazuh.com/cert-hash` pod template annotation; otherwise the current annotation is kept as it is. In nodePool mode a pool is only rolled while no other pool is rolling out. Once every pod of a StatefulSet runs the current certificate, the result is cached until the Secret changes.
 
 ## Cross-Version Compatibility
 

@@ -159,6 +159,14 @@ Both methods were validated to renew certificates with **zero indexer restarts**
 6. The indexer reloads its certificates **without a pod restart**.
 7. The operator restarts the manager, worker and dashboard pods by changing their cert-hash annotation.
 
+### Verification and Fallback
+
+Hot reload can fail silently. The operator therefore checks what each indexer pod serves on port 9200 and compares it with `tls.crt` in `<cluster>-indexer-certs`. A pod it cannot reach is judged by its start time: started before the certificate was issued means it runs the old one.
+
+Five minutes after the certificate was issued, every indexer StatefulSet whose pods still serve the old certificate is rolled through its cert-hash annotation, with an `IndexerCertificateRollout` event. In nodePool mode, the pools roll one at a time. Healthy pods are never restarted, and a pod started before the current CA is rolled at once.
+
+The check also runs on StatefulSets that missed an earlier renewal. After an operator upgrade, an indexer still serving an old certificate is rolled on the first reconciliation.
+
 ## Cross-Version Compatibility
 
 The operator supports Wazuh 4.9.x through 4.14.x and adapts the configuration to each version.
@@ -254,7 +262,7 @@ The operator regenerates the certificates on the next reconciliation.
 
 A CA renewal restarts pods, because every component must reload its trust store:
 
-- All indexer pods are rolled.
+- All indexer pods are rolled, one nodePool at a time.
 - Dashboard pods are rolled.
 - Manager pods are updated.
 

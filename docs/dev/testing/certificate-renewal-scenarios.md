@@ -393,6 +393,21 @@ kubectl logs -n wazuh-test wazuh-test-indexer-0 | grep -i "certificate\|reload\|
 
 **Expected Result**: Indexer pod restart count is **unchanged** (0 restarts). Indexer logs show certificate reload via file change detection.
 
+### Scenario 10c: Hot Reload Not Applied (nodePools)
+
+**Steps**:
+
+1. Deploy a cluster with two nodePools (e.g. `hot` x3, `warm` x2).
+2. Break the hot reload (e.g. remove `plugins.security.ssl.certificates_hot_reload.enabled` from the pool ConfigMaps and restart the pods), then renew the indexer certificate.
+3. Watch the pool StatefulSets and the events for 10 minutes.
+
+```bash
+kubectl get events -n wazuh-test --field-selector reason=IndexerCertificateRollout -w
+kubectl get sts -n wazuh-test -o custom-columns=NAME:.metadata.name,CERT:.spec.template.metadata.annotations.wazuh\.com/cert-hash
+```
+
+**Expected Result**: About 5 minutes after the renewal, the operator logs `Indexer pods serve an outdated certificate, rolling <sts>` and rolls `hot`, then `warm` once `hot` has finished. Every pod then serves the new certificate.
+
 ## Scenario 11: Cross-Version Configuration Paths
 
 **Objective**: Verify that `UsesIndexerConfigDir()` selects the correct single mount path per version (threshold: Wazuh 4.14.0).
@@ -466,6 +481,7 @@ kubectl logs -n wazuh-operator \
 | ECDSA Support                     | PASS            |
 | Hot Reload API (4.9.0)            | PASS            |
 | Hot Reload Inotify (4.14.1)       | PASS            |
+| Hot Reload Not Applied (nodePools) | PASS           |
 | Cross-Version Compatibility       | PASS            |
 
 ## Troubleshooting
