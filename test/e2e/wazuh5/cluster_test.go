@@ -259,6 +259,58 @@ var _ = Describe("Wazuh 5 cluster", Ordered, Label("cluster"), func() {
 		waitAgentActive(ns, "lab", "agent-a")
 	})
 
+	It("rotates the CA close to its expiry", func() {
+		By("re-issuing the CA so that it expires in 30 days")
+		ca := secret(ns, "lab-ca")
+		pair, err := certcommon.ParseCA([]byte(ca[wazuh5.KeyCACert]), []byte(ca[wazuh5.KeyCAKey]))
+		Expect(err).NotTo(HaveOccurred())
+		short := *pair.Certificate
+		short.SerialNumber = big.NewInt(time.Now().UnixNano())
+		short.NotAfter = time.Now().Add(30 * 24 * time.Hour)
+		der, err := x509.CreateCertificate(rand.Reader, &short, &short, pair.Certificate.PublicKey, pair.PrivateKey)
+		Expect(err).NotTo(HaveOccurred())
+		oldCA := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+		patchSecret(ns, "lab-ca", map[string]string{wazuh5.KeyCACert: oldCA})
+
+		By("trusting both CAs, then re-signing every certificate with the new one")
+		var newCA *x509.Certificate
+		Eventually(func(g Gomega) {
+			now := secret(ns, "lab-ca")
+			g.Expect(now[wazuh5.KeyCAPrevious]).To(Equal(oldCA))
+			newCA = parseCert(now[wazuh5.KeyCACert])
+			g.Expect(newCA.NotAfter).To(BeTemporally(">", time.Now().Add(365*24*time.Hour)))
+		}, 2*time.Minute).Should(Succeed())
+		for _, tc := range []struct{ secret, key string }{
+			{"lab-indexer-certs", wazuh5.KeyIndexerCert}, {"lab-indexer-certs", wazuh5.KeyAdminCert},
+			{"lab-manager-certs", wazuh5.KeyRemotedCert}, {"lab-manager-certs", wazuh5.KeyAPICert},
+			{"lab-dashboard-certs", wazuh5.KeyDashCert},
+		} {
+			Eventually(func(g Gomega) {
+				data := secret(ns, tc.secret)
+				g.Expect(strings.Count(data[wazuh5.KeyRootCA], "BEGIN CERTIFICATE")).To(Equal(2), "%s trusts both CAs", tc.secret)
+				g.Expect(parseCert(data[tc.key]).CheckSignatureFrom(newCA)).To(Succeed(), "%s/%s signed by the new CA", tc.secret, tc.key)
+			}, 15*time.Minute, 10*time.Second).Should(Succeed())
+		}
+		waitClusterV5Ready(ns, "lab", indexers, 1)
+
+		By("serving the new certificates")
+		for _, tc := range []struct {
+			host string
+			port int
+		}{{"lab-indexer." + ns + ".svc", 9200}, {"localhost", 1517}, {"localhost", 55000}} {
+			Eventually(func(g Gomega) {
+				served, err := servedCert(ns, "lab", tc.host, tc.port)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(served.CheckSignatureFrom(newCA)).To(Succeed(), "%s:%d", tc.host, tc.port)
+			}, 5*time.Minute).Should(Succeed())
+		}
+		pw := secret(ns, "lab-credentials-applied")
+		Expect(indexerCode("admin", pw[wazuh5.KeyIndexerAdmin])).To(Equal("200"))
+		Eventually(func() string { return dashboardStatus(pw[wazuh5.KeyIndexerAdmin]) }, 3*time.Minute).Should(Equal("green"))
+		waitAgentActive(ns, "lab", "agent-a")
+		Eventually(func() (int, error) { return inventoryDocs("agent-a") }, 3*time.Minute).Should(BeNumerically(">", 0))
+	})
+
 	It("recovers from the loss of the master and of an indexer", func() {
 		last := fmt.Sprintf("lab-indexer-%d", indexers-1)
 		master, indexer := podIdentity(ns, "lab-manager-master-0"), podIdentity(ns, last)
