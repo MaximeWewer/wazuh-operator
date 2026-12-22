@@ -280,32 +280,23 @@ func (r *WazuhRestoreReconciler) reconcileJob(ctx context.Context, restore *wazu
 	// Job exists - check its status
 	restore.Status.JobName = existing.Name
 
-	if existing.Status.Succeeded > 0 {
-		// Job completed successfully
-		now := metav1.Now()
-		restore.Status.EndTime = &now
+	// The outcome comes from the Job conditions: a failed pod is not
+	// terminal while backoffLimit still allows a retry.
+	if o := outcomeOfJob(existing); o.finished {
+		end := o.time
+		restore.Status.EndTime = &end
 		if restore.Status.StartTime != nil {
-			duration := now.Sub(restore.Status.StartTime.Time)
-			restore.Status.Duration = formatDuration(duration)
+			restore.Status.Duration = formatDuration(end.Sub(restore.Status.StartTime.Time))
 		}
-
-		log.Info("Restore completed successfully", "name", restore.Name, "duration", restore.Status.Duration)
-		r.recordEvent(restore, corev1.EventTypeNormal, "Synced", "Restore completed successfully")
-		return r.updateStatus(ctx, restore, wazuhv1.WazuhRestorePhaseCompleted, "Restore completed successfully")
-	}
-
-	if existing.Status.Failed > 0 {
-		// Job failed
-		now := metav1.Now()
-		restore.Status.EndTime = &now
-		if restore.Status.StartTime != nil {
-			duration := now.Sub(restore.Status.StartTime.Time)
-			restore.Status.Duration = formatDuration(duration)
+		if o.succeeded {
+			log.Info("Restore completed successfully", "name", restore.Name, "duration", restore.Status.Duration)
+			r.recordEvent(restore, corev1.EventTypeNormal, "Synced", "Restore completed successfully")
+			return r.updateStatus(ctx, restore, wazuhv1.WazuhRestorePhaseCompleted, "Restore completed successfully")
 		}
-
-		log.Error(nil, "Restore job failed", "name", restore.Name)
-		r.recordEvent(restore, corev1.EventTypeWarning, "SyncFailed", "Restore job failed")
-		return r.updateStatus(ctx, restore, wazuhv1.WazuhRestorePhaseFailed, "Restore job failed")
+		msg := fmt.Sprintf("Restore job failed: %s", o.message)
+		log.Error(nil, "Restore job failed", "name", restore.Name, "reason", o.message)
+		r.recordEvent(restore, corev1.EventTypeWarning, "SyncFailed", msg)
+		return r.updateStatus(ctx, restore, wazuhv1.WazuhRestorePhaseFailed, msg)
 	}
 
 	// Job still running

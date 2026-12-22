@@ -332,6 +332,27 @@ rclone copy %s ${TEMP_DIR}/
 echo "Downloaded: ${ARCHIVE_NAME}"
 ls -lh ${TEMP_DIR}/${ARCHIVE_NAME}
 
+# Select the requested paths present in the archive
+if ! tar -tzf ${TEMP_DIR}/${ARCHIVE_NAME} > ${TEMP_DIR}/entries; then
+    echo "ERROR: backup archive is corrupt or unreadable"
+    exit 1
+fi
+MEMBERS=""
+for p in %s; do
+    q=${p%%/}
+    q=${q#/}
+    if awk -v q="$q" '$0 == q || index($0, q "/") == 1 { found = 1 } END { exit !found }' ${TEMP_DIR}/entries; then
+        MEMBERS="${MEMBERS} ${q}"
+    else
+        echo "WARNING: ${p} not in archive, skipped"
+    fi
+done
+if [ -z "${MEMBERS}" ]; then
+    echo "ERROR: backup archive contains none of the paths to restore"
+    exit 1
+fi
+echo "Restoring:${MEMBERS}"
+
 # Stop manager if requested
 if [ "${STOP_MANAGER}" = "true" ]; then
     echo "Stopping Wazuh Manager service..."
@@ -343,7 +364,7 @@ fi
 if [ "${PRE_RESTORE_BACKUP}" = "true" ]; then
     echo "Creating pre-restore backup..."
     PRE_RESTORE_ARCHIVE="pre-restore-$(date -u +%%Y%%m%%d-%%H%%M%%S).tar.gz"
-    kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- sh -c "cd /var/ossec && tar -czf /tmp/${PRE_RESTORE_ARCHIVE} %s 2>/dev/null || true"
+    kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- sh -c "%s"
 
     # Upload pre-restore backup
     kubectl cp ${NAMESPACE}/${MANAGER_POD}:/tmp/${PRE_RESTORE_ARCHIVE} ${TEMP_DIR}/${PRE_RESTORE_ARCHIVE} -c wazuh-manager
@@ -359,30 +380,47 @@ kubectl cp ${TEMP_DIR}/${ARCHIVE_NAME} ${NAMESPACE}/${MANAGER_POD}:/tmp/${ARCHIV
 
 # Extract backup archive
 echo "Extracting backup archive..."
-kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- sh -c "cd /var/ossec && tar -xzf /tmp/${ARCHIVE_NAME} %s 2>/dev/null || true"
+if ! kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- sh -c "cd /var/ossec && tar -xzf /tmp/${ARCHIVE_NAME} ${MEMBERS}"; then
+    echo "ERROR: extraction failed"
+    if [ "${STOP_MANAGER}" = "true" ]; then
+        kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- /var/ossec/bin/wazuh-control start || echo "WARNING: could not start the manager again"
+    fi
+    exit 1
+fi
 
 # Fix permissions
 echo "Fixing permissions..."
-kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- chown -R wazuh:wazuh /var/ossec/etc/ 2>/dev/null || true
-kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- chown -R wazuh:wazuh /var/ossec/queue/ 2>/dev/null || true
+kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- chown -R wazuh:wazuh /var/ossec/etc/ /var/ossec/queue/
 
 # Cleanup
 echo "Cleaning up temporary files..."
 kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- rm -f /tmp/${ARCHIVE_NAME} || true
 rm -rf ${TEMP_DIR}
 
-# Restart manager if requested
+# Restart manager if requested. The data is restored at this point: a failed
+# start is reported as a warning rather than failing (and re-running) the job.
+RESTART_WARNING=""
 if [ "${RESTART_AFTER_RESTORE}" = "true" ]; then
     echo "Starting Wazuh Manager service..."
-    kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- /var/ossec/bin/wazuh-control start || echo "Warning: Could not start wazuh-control"
+    if ! kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- /var/ossec/bin/wazuh-control start; then
+        RESTART_WARNING="wazuh-control start failed"
+    fi
     sleep 5
 
     # Check if service is running
-    kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- /var/ossec/bin/wazuh-control status || echo "Warning: Service status check failed"
+    if ! kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- /var/ossec/bin/wazuh-control status; then
+        RESTART_WARNING="${RESTART_WARNING:+${RESTART_WARNING}; }wazuh-control status reports the manager is not running"
+    fi
 fi
 
 echo "========================================"
-echo "Restore completed successfully!"
+if [ -n "${RESTART_WARNING}" ]; then
+    echo "WARNING: data restored but the manager did not restart cleanly: ${RESTART_WARNING}"
+    echo "WARNING: check pod ${MANAGER_POD} and restart it if needed"
+    echo "Restore completed with warnings"
+else
+    echo "Restore completed successfully!"
+fi
 echo "Source: %s"
 echo "Restored to: ${MANAGER_POD}"
 echo "Finished at: $(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)"
@@ -404,8 +442,8 @@ echo "========================================"
 		rcloneConfig,
 		sourcePath,
 		strings.Join(tarPaths, " "),
+		managerArchiveScript("/tmp/${PRE_RESTORE_ARCHIVE}", tarPaths),
 		sourceDir,
-		strings.Join(tarPaths, " "),
 		sourcePath,
 	)
 

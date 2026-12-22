@@ -273,19 +273,7 @@ echo "Using manager pod: ${MANAGER_POD}"
 # Create backup archive on the manager pod. Missing paths are skipped with a
 # warning; tar exit 1 (files changed while read) is a warning, >1 is fatal.
 echo "Creating backup archive on manager pod..."
-kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- sh -c "
-cd /var/ossec || exit 1
-set --
-for p in %s; do
-  if [ -e \"\$p\" ]; then set -- \"\$@\" \"\$p\"; else echo \"WARNING: \$p not found, skipped\" >&2; fi
-done
-if [ \$# -eq 0 ]; then echo 'ERROR: none of the backup paths exist' >&2; exit 1; fi
-rc=0
-tar -czf /tmp/${ARCHIVE_NAME} \"\$@\" || rc=\$?
-if [ \$rc -gt 1 ]; then echo \"ERROR: tar failed with exit code \$rc\" >&2; exit \$rc; fi
-if [ \$rc -eq 1 ]; then echo 'WARNING: some files changed while being archived' >&2; fi
-exit 0
-"
+kubectl exec -n ${NAMESPACE} ${MANAGER_POD} -c wazuh-manager -- sh -c "%s"
 
 # Copy backup from pod to local temp
 echo "Copying backup archive from pod..."
@@ -339,13 +327,34 @@ echo "========================================"
 		prefix,
 		strings.Join(paths, ", "),
 		rcloneConfig,
-		strings.Join(tarPaths, " "),
+		managerArchiveScript("/tmp/${ARCHIVE_NAME}", tarPaths),
 		remotePath,
 		remotePath,
 		remotePath,
 	)
 
 	return script
+}
+
+// managerArchiveScript returns the shell snippet run in the manager pod
+// (inside a double-quoted sh -c "...") that archives tarPaths, relative to
+// /var/ossec, into archive. Missing paths are skipped with a warning; it fails
+// when none exists or tar fails (exit 1, files changed while read, is only a
+// warning).
+func managerArchiveScript(archive string, tarPaths []string) string {
+	return fmt.Sprintf(`
+cd /var/ossec || exit 1
+set --
+for p in %s; do
+  if [ -e \"\$p\" ]; then set -- \"\$@\" \"\$p\"; else echo \"WARNING: \$p not found, skipped\" >&2; fi
+done
+if [ \$# -eq 0 ]; then echo 'ERROR: none of the backup paths exist' >&2; exit 1; fi
+rc=0
+tar -czf %s \"\$@\" || rc=\$?
+if [ \$rc -gt 1 ]; then echo \"ERROR: tar failed with exit code \$rc\" >&2; exit \$rc; fi
+if [ \$rc -eq 1 ]; then echo 'WARNING: some files changed while being archived' >&2; fi
+exit 0
+`, strings.Join(tarPaths, " "), archive)
 }
 
 // getImage returns the backup container image
