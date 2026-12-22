@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -36,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
+	wazuhv1alpha1 "github.com/MaximeWewer/wazuh-operator/api/v1alpha1"
 	"github.com/MaximeWewer/wazuh-operator/internal/metrics"
 	"github.com/MaximeWewer/wazuh-operator/internal/telemetry"
 	wazuhreconciler "github.com/MaximeWewer/wazuh-operator/internal/wazuh/reconciler"
@@ -55,6 +57,8 @@ type WazuhUserReconciler struct {
 // +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhusers,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhusers/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhusers/finalizers,verbs=update
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
+// +kubebuilder:rbac:groups=resources.wazuh.com,resources=wazuhclustersv5,verbs=get;list;watch
 
 // Reconcile is the main reconciliation loop for WazuhUser
 func (r *WazuhUserReconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ctrl.Result, reconcileErr error) {
@@ -160,33 +164,67 @@ func (r *WazuhUserReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			handler.EnqueueRequestsFromMapFunc(r.findUsersForCluster),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{}),
 		).
+		Watches(
+			&wazuhv1alpha1.WazuhClusterV5{},
+			handler.EnqueueRequestsFromMapFunc(r.findUsersForCluster),
+			builder.WithPredicates(predicate.GenerationChangedPredicate{}),
+		).
+		// A new password in the Secret must reach the Server API, although the
+		// WazuhUser itself does not change.
+		Watches(
+			&corev1.Secret{},
+			handler.EnqueueRequestsFromMapFunc(r.findUsersForSecret),
+			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
+		).
 		Named("wazuhuser").
 		Complete(r)
 }
 
-// findUsersForCluster returns reconcile requests for all WazuhUsers referencing a cluster.
+// findUsersForCluster returns reconcile requests for all WazuhUsers referencing a
+// WazuhCluster or a WazuhClusterV5.
 func (r *WazuhUserReconciler) findUsersForCluster(ctx context.Context, obj client.Object) []reconcile.Request {
 	log := logf.FromContext(ctx)
-	cluster, ok := obj.(*wazuhv1.WazuhCluster)
-	if !ok {
+	kind := wazuhv1.ClusterKindWazuhCluster
+	switch obj.(type) {
+	case *wazuhv1.WazuhCluster:
+	case *wazuhv1alpha1.WazuhClusterV5:
+		kind = wazuhv1.ClusterKindWazuhClusterV5
+	default:
 		return nil
 	}
 
 	userList := &wazuhv1.WazuhUserList{}
 	if err := r.List(ctx, userList); err != nil {
-		log.Error(err, "Failed to list WazuhUsers for cluster", "cluster", cluster.Name)
+		log.Error(err, "Failed to list WazuhUsers for cluster", "cluster", obj.GetName())
 		return nil
 	}
 
 	var requests []reconcile.Request
 	for _, user := range userList.Items {
 		for _, ref := range user.Spec.ClusterRefs {
-			if ref.Name == cluster.Name && ref.Namespace == cluster.Namespace {
+			if ref.Name == obj.GetName() && ref.Namespace == obj.GetNamespace() && ref.ClusterKind() == kind {
 				requests = append(requests, reconcile.Request{
 					NamespacedName: types.NamespacedName{Name: user.Name, Namespace: user.Namespace},
 				})
 				break
 			}
+		}
+	}
+	return requests
+}
+
+// findUsersForSecret returns reconcile requests for the WazuhUsers whose password
+// comes from the Secret.
+func (r *WazuhUserReconciler) findUsersForSecret(ctx context.Context, obj client.Object) []reconcile.Request {
+	userList := &wazuhv1.WazuhUserList{}
+	if err := r.List(ctx, userList, client.InNamespace(obj.GetNamespace())); err != nil {
+		logf.FromContext(ctx).Error(err, "Failed to list WazuhUsers for Secret", "secret", obj.GetName())
+		return nil
+	}
+	var requests []reconcile.Request
+	for _, user := range userList.Items {
+		if user.Spec.PasswordSecret.GetSecretName() == obj.GetName() {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&user)})
 		}
 	}
 	return requests
