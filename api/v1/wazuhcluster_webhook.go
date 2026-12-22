@@ -200,7 +200,7 @@ func (v *WazuhClusterCustomValidator) validateUpdate(oldCluster, newCluster *Waz
 
 	// Warn when the manager per-path PVC layout changes: adding/removing a path or changing a
 	// storageClass/accessMode recreates the manager StatefulSet (downtime); removing a path
-	// orphans its PVC.
+	// copies its PVC back into wazuh-data first.
 	if oldCluster.Spec.Manager != nil && newCluster.Spec.Manager != nil {
 		warnings = append(warnings, volumeClaimsChangeWarnings(oldCluster.Spec.Manager.Master.VolumeClaims, newCluster.Spec.Manager.Master.VolumeClaims, "master")...)
 		warnings = append(warnings, volumeClaimsChangeWarnings(oldCluster.Spec.Manager.Workers.VolumeClaims, newCluster.Spec.Manager.Workers.VolumeClaims, "workers")...)
@@ -210,7 +210,7 @@ func (v *WazuhClusterCustomValidator) validateUpdate(oldCluster, newCluster *Waz
 }
 
 // volumeClaimsChangeWarnings warns about per-path PVC layout changes that recreate the
-// manager StatefulSet or orphan a PVC.
+// manager StatefulSet.
 func volumeClaimsChangeWarnings(oldVCs, newVCs []ManagerVolumeClaim, role string) admission.Warnings {
 	var warnings admission.Warnings
 	oldByPath := make(map[string]ManagerVolumeClaim, len(oldVCs))
@@ -233,7 +233,7 @@ func volumeClaimsChangeWarnings(oldVCs, newVCs []ManagerVolumeClaim, role string
 	}
 	for p := range oldByPath {
 		if _, ok := newByPath[p]; !ok {
-			warnings = append(warnings, fmt.Sprintf("spec.manager.%s.volumeClaims: removing %q recreates the manager StatefulSet and orphans its PVC (data becomes unreachable)", role, p))
+			warnings = append(warnings, fmt.Sprintf("spec.manager.%s.volumeClaims: removing %q recreates the manager StatefulSet (downtime): a Job copies its PVC back into wazuh-data, then deletes the PVC (kept if the copy fails)", role, p))
 		}
 	}
 	return warnings

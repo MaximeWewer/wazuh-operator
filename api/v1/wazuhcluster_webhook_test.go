@@ -101,9 +101,9 @@ func TestVolumeClaimsChangeWarnings(t *testing.T) {
 	if w := volumeClaimsChangeWarnings(old, []ManagerVolumeClaim{{Path: "/var/ossec/queue/db", Size: "5Gi", StorageClass: &block}}, "master"); len(w) == 0 {
 		t.Error("expected a warning for storageClass change")
 	}
-	// removal -> warn (orphan)
-	if w := volumeClaimsChangeWarnings(old, nil, "master"); len(w) == 0 || !strings.Contains(strings.Join(w, " "), "orphan") {
-		t.Errorf("expected an orphan warning on removal, got %v", w)
+	// removal -> warn (copy back into wazuh-data)
+	if w := volumeClaimsChangeWarnings(old, nil, "master"); len(w) == 0 || !strings.Contains(strings.Join(w, " "), "copies its PVC back into wazuh-data") {
+		t.Errorf("expected a copy-back warning on removal, got %v", w)
 	}
 	// addition -> warn
 	if w := volumeClaimsChangeWarnings(nil, old, "master"); len(w) == 0 {
