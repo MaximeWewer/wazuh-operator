@@ -1100,6 +1100,12 @@ func (r *IndexerReconciler) ReconcileNonBlocking(ctx context.Context, cluster *w
 		log.Error(err, "Failed to reconcile security init job, will retry")
 	}
 
+	if err := r.reconcileIndexerPDB(ctx, cluster); err != nil {
+		return IndexerReconcileResult{Error: fmt.Errorf("failed to reconcile indexer PDB: %w", err)}
+	}
+	// The Ready and Degraded conditions read the health recorded here.
+	r.CollectOpenSearchMetrics(ctx, cluster)
+
 	log.Info("Indexer reconciliation completed (non-blocking)", "hasPendingRollout", pendingRollout != nil)
 	return IndexerReconcileResult{PendingRollout: pendingRollout}
 }
