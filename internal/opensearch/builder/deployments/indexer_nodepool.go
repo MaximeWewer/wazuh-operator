@@ -71,6 +71,12 @@ type NodePoolStatefulSetBuilder struct {
 	serviceAccountName string
 	// Update strategy for the StatefulSet
 	updateStrategy appsv1.StatefulSetUpdateStrategyType
+	// Image pull policy of the OpenSearch container
+	imagePullPolicy corev1.PullPolicy
+	// Pod-level security context override
+	securityContext *corev1.PodSecurityContext
+	// Container-level security context override
+	containerSecurityContext *corev1.SecurityContext
 }
 
 // NewNodePoolStatefulSetBuilder creates a new NodePoolStatefulSetBuilder
@@ -275,6 +281,26 @@ func (b *NodePoolStatefulSetBuilder) WithUpdateStrategy(strategy appsv1.Stateful
 	return b
 }
 
+// WithImagePullPolicy sets the image pull policy of the OpenSearch container
+func (b *NodePoolStatefulSetBuilder) WithImagePullPolicy(policy corev1.PullPolicy) *NodePoolStatefulSetBuilder {
+	b.imagePullPolicy = policy
+	return b
+}
+
+// WithSecurityContext sets the pod-level security context override, merged with the
+// builder defaults (FSGroup, RunAsUser, SeccompProfile).
+func (b *NodePoolStatefulSetBuilder) WithSecurityContext(sc *corev1.PodSecurityContext) *NodePoolStatefulSetBuilder {
+	b.securityContext = sc
+	return b
+}
+
+// WithContainerSecurityContext sets the container-level security context override, merged
+// with the builder defaults (AllowPrivilegeEscalation=false, Drop ALL).
+func (b *NodePoolStatefulSetBuilder) WithContainerSecurityContext(sc *corev1.SecurityContext) *NodePoolStatefulSetBuilder {
+	b.containerSecurityContext = sc
+	return b
+}
+
 // resolveUpdateStrategy returns the configured strategy or defaults to RollingUpdate
 func (b *NodePoolStatefulSetBuilder) resolveUpdateStrategy() appsv1.StatefulSetUpdateStrategyType {
 	if b.updateStrategy != "" {
@@ -322,9 +348,10 @@ func (b *NodePoolStatefulSetBuilder) Build() *appsv1.StatefulSet {
 	// Build env vars
 	env := b.buildEnvVars()
 
-	// Security context for OpenSearch
-	fsGroup := int64(1000)
-	runAsUser := int64(1000)
+	imagePullPolicy := b.imagePullPolicy
+	if imagePullPolicy == "" {
+		imagePullPolicy = corev1.PullIfNotPresent
+	}
 
 	// Build init containers and append extras
 	initContainers := b.buildInitContainers(image, configMapName)
@@ -335,14 +362,9 @@ func (b *NodePoolStatefulSetBuilder) Build() *appsv1.StatefulSet {
 		{
 			Name:            constants.ContainerNameOpenSearch,
 			Image:           image,
-			ImagePullPolicy: corev1.PullIfNotPresent,
+			ImagePullPolicy: imagePullPolicy,
 			Resources:       *resources,
-			SecurityContext: &corev1.SecurityContext{
-				AllowPrivilegeEscalation: new(false),
-				Capabilities: &corev1.Capabilities{
-					Drop: []corev1.Capability{"ALL"},
-				},
-			},
+			SecurityContext: indexerContainerSecurityContext(b.containerSecurityContext),
 			Ports: []corev1.ContainerPort{
 				{Name: constants.PortNameIndexerREST, ContainerPort: constants.PortIndexerREST, Protocol: corev1.ProtocolTCP},
 				{Name: constants.PortNameIndexerTransport, ContainerPort: constants.PortIndexerTransport, Protocol: corev1.ProtocolTCP},
@@ -410,19 +432,10 @@ func (b *NodePoolStatefulSetBuilder) Build() *appsv1.StatefulSet {
 					Affinity:                      b.affinity,
 					ImagePullSecrets:              b.imagePullSecrets,
 					TopologySpreadConstraints:     b.topologySpreadConstraints,
-					SecurityContext: &corev1.PodSecurityContext{
-						FSGroup:   &fsGroup,
-						RunAsUser: &runAsUser,
-						// Note: RunAsNonRoot is not set at pod level because the
-						// volume-mount-hack init container needs to run as root.
-						// The main container has its own security context with runAsNonRoot.
-						SeccompProfile: &corev1.SeccompProfile{
-							Type: corev1.SeccompProfileTypeRuntimeDefault,
-						},
-					},
-					InitContainers: initContainers,
-					Containers:     containers,
-					Volumes:        volumes,
+					SecurityContext:               indexerPodSecurityContext(b.securityContext),
+					InitContainers:                initContainers,
+					Containers:                    containers,
+					Volumes:                       volumes,
 				},
 			},
 			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{

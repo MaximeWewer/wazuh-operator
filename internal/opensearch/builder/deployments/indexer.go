@@ -342,77 +342,9 @@ func (b *IndexerStatefulSetBuilder) Build() *appsv1.StatefulSet {
 	// Build env vars
 	env := b.buildEnvVars()
 
-	// Security context for OpenSearch (defaults, can be overridden by user)
-	podSecCtx := &corev1.PodSecurityContext{
-		FSGroup:   new(int64(1000)),
-		RunAsUser: new(int64(1000)),
-		SeccompProfile: &corev1.SeccompProfile{
-			Type: corev1.SeccompProfileTypeRuntimeDefault,
-		},
-	}
-	if b.securityContext != nil {
-		if b.securityContext.FSGroup != nil {
-			podSecCtx.FSGroup = b.securityContext.FSGroup
-		}
-		if b.securityContext.RunAsUser != nil {
-			podSecCtx.RunAsUser = b.securityContext.RunAsUser
-		}
-		if b.securityContext.RunAsGroup != nil {
-			podSecCtx.RunAsGroup = b.securityContext.RunAsGroup
-		}
-		if b.securityContext.RunAsNonRoot != nil {
-			podSecCtx.RunAsNonRoot = b.securityContext.RunAsNonRoot
-		}
-		if b.securityContext.SeccompProfile != nil {
-			podSecCtx.SeccompProfile = b.securityContext.SeccompProfile
-		}
-		if b.securityContext.SELinuxOptions != nil {
-			podSecCtx.SELinuxOptions = b.securityContext.SELinuxOptions
-		}
-		if len(b.securityContext.Sysctls) > 0 {
-			podSecCtx.Sysctls = b.securityContext.Sysctls
-		}
-		if b.securityContext.SupplementalGroups != nil {
-			podSecCtx.SupplementalGroups = b.securityContext.SupplementalGroups
-		}
-	}
-
-	// Container security context (defaults, can be overridden by user)
-	containerSecCtx := &corev1.SecurityContext{
-		AllowPrivilegeEscalation: new(false),
-		Capabilities: &corev1.Capabilities{
-			Drop: []corev1.Capability{"ALL"},
-		},
-	}
-	if b.containerSecurityContext != nil {
-		if b.containerSecurityContext.AllowPrivilegeEscalation != nil {
-			containerSecCtx.AllowPrivilegeEscalation = b.containerSecurityContext.AllowPrivilegeEscalation
-		}
-		if b.containerSecurityContext.Capabilities != nil {
-			containerSecCtx.Capabilities = b.containerSecurityContext.Capabilities
-		}
-		if b.containerSecurityContext.RunAsUser != nil {
-			containerSecCtx.RunAsUser = b.containerSecurityContext.RunAsUser
-		}
-		if b.containerSecurityContext.RunAsGroup != nil {
-			containerSecCtx.RunAsGroup = b.containerSecurityContext.RunAsGroup
-		}
-		if b.containerSecurityContext.RunAsNonRoot != nil {
-			containerSecCtx.RunAsNonRoot = b.containerSecurityContext.RunAsNonRoot
-		}
-		if b.containerSecurityContext.ReadOnlyRootFilesystem != nil {
-			containerSecCtx.ReadOnlyRootFilesystem = b.containerSecurityContext.ReadOnlyRootFilesystem
-		}
-		if b.containerSecurityContext.Privileged != nil {
-			containerSecCtx.Privileged = b.containerSecurityContext.Privileged
-		}
-		if b.containerSecurityContext.SeccompProfile != nil {
-			containerSecCtx.SeccompProfile = b.containerSecurityContext.SeccompProfile
-		}
-		if b.containerSecurityContext.SELinuxOptions != nil {
-			containerSecCtx.SELinuxOptions = b.containerSecurityContext.SELinuxOptions
-		}
-	}
+	// Security contexts: the operator defaults, overridden field by field by the user.
+	podSecCtx := indexerPodSecurityContext(b.securityContext)
+	containerSecCtx := indexerContainerSecurityContext(b.containerSecurityContext)
 
 	// Build init containers and append extras
 	initContainers := b.buildInitContainers(image)
@@ -904,4 +836,87 @@ func indexerStartupProbe() *corev1.Probe {
 		TimeoutSeconds:   5,
 		FailureThreshold: 60,
 	}
+}
+
+// indexerPodSecurityContext returns the indexer pod security context: FSGroup/RunAsUser
+// 1000 and the RuntimeDefault seccomp profile, each field overridden by the user's when set.
+// RunAsNonRoot is not set by default: the volume-mount-hack init container runs as root.
+func indexerPodSecurityContext(override *corev1.PodSecurityContext) *corev1.PodSecurityContext {
+	sc := &corev1.PodSecurityContext{
+		FSGroup:   new(int64(1000)),
+		RunAsUser: new(int64(1000)),
+		SeccompProfile: &corev1.SeccompProfile{
+			Type: corev1.SeccompProfileTypeRuntimeDefault,
+		},
+	}
+	if override == nil {
+		return sc
+	}
+	if override.FSGroup != nil {
+		sc.FSGroup = override.FSGroup
+	}
+	if override.RunAsUser != nil {
+		sc.RunAsUser = override.RunAsUser
+	}
+	if override.RunAsGroup != nil {
+		sc.RunAsGroup = override.RunAsGroup
+	}
+	if override.RunAsNonRoot != nil {
+		sc.RunAsNonRoot = override.RunAsNonRoot
+	}
+	if override.SeccompProfile != nil {
+		sc.SeccompProfile = override.SeccompProfile
+	}
+	if override.SELinuxOptions != nil {
+		sc.SELinuxOptions = override.SELinuxOptions
+	}
+	if len(override.Sysctls) > 0 {
+		sc.Sysctls = override.Sysctls
+	}
+	if override.SupplementalGroups != nil {
+		sc.SupplementalGroups = override.SupplementalGroups
+	}
+	return sc
+}
+
+// indexerContainerSecurityContext returns the OpenSearch container security context: no
+// privilege escalation and every capability dropped, each field overridden by the user's.
+func indexerContainerSecurityContext(override *corev1.SecurityContext) *corev1.SecurityContext {
+	sc := &corev1.SecurityContext{
+		AllowPrivilegeEscalation: new(false),
+		Capabilities: &corev1.Capabilities{
+			Drop: []corev1.Capability{"ALL"},
+		},
+	}
+	if override == nil {
+		return sc
+	}
+	if override.AllowPrivilegeEscalation != nil {
+		sc.AllowPrivilegeEscalation = override.AllowPrivilegeEscalation
+	}
+	if override.Capabilities != nil {
+		sc.Capabilities = override.Capabilities
+	}
+	if override.RunAsUser != nil {
+		sc.RunAsUser = override.RunAsUser
+	}
+	if override.RunAsGroup != nil {
+		sc.RunAsGroup = override.RunAsGroup
+	}
+	if override.RunAsNonRoot != nil {
+		sc.RunAsNonRoot = override.RunAsNonRoot
+	}
+	if override.ReadOnlyRootFilesystem != nil {
+		sc.ReadOnlyRootFilesystem = override.ReadOnlyRootFilesystem
+	}
+	if override.Privileged != nil {
+		sc.Privileged = override.Privileged
+	}
+	if override.SeccompProfile != nil {
+		sc.SeccompProfile = override.SeccompProfile
+	}
+	if override.SELinuxOptions != nil {
+		sc.SELinuxOptions = override.SELinuxOptions
+	}
+	return sc
 }
