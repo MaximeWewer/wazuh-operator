@@ -24,6 +24,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
@@ -31,6 +32,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
+	"github.com/MaximeWewer/wazuh-operator/internal/shared/pdb"
 	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
 )
 
@@ -246,6 +248,7 @@ func (r *IndexerReconciler) deleteOrphanedNodePools(ctx context.Context, cluster
 			sts,
 			&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: constants.IndexerNodePoolHeadlessName(cluster.Name, pool), Namespace: cluster.Namespace}},
 			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: constants.IndexerNodePoolConfigName(cluster.Name, pool), Namespace: cluster.Namespace}},
+			&policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: pdb.GetIndexerNodePoolPDBName(cluster.Name, pool), Namespace: cluster.Namespace}},
 		} {
 			if err := r.Delete(ctx, obj); err != nil && !errors.IsNotFound(err) {
 				return fmt.Errorf("failed to delete %s: %w", obj.GetName(), err)

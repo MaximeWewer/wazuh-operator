@@ -17,6 +17,8 @@ limitations under the License.
 package pdb
 
 import (
+	"slices"
+
 	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -28,6 +30,8 @@ import (
 // IndexerPDBBuilder builds PodDisruptionBudget resources for Indexer
 type IndexerPDBBuilder struct {
 	cluster *v1.WazuhCluster
+	// nodePools whose pods are left out of the selector (they have their own PDB)
+	excludedNodePools []string
 }
 
 // NewIndexerPDBBuilder creates a new IndexerPDBBuilder
@@ -35,6 +39,13 @@ func NewIndexerPDBBuilder(cluster *v1.WazuhCluster) *IndexerPDBBuilder {
 	return &IndexerPDBBuilder{
 		cluster: cluster,
 	}
+}
+
+// WithExcludedNodePools leaves the pods of these nodePools out of the selector: a pod
+// selected by two PDBs cannot be evicted, so the pools with their own PDB are excluded.
+func (b *IndexerPDBBuilder) WithExcludedNodePools(pools []string) *IndexerPDBBuilder {
+	b.excludedNodePools = slices.Sorted(slices.Values(pools))
+	return b
 }
 
 // Build creates a PodDisruptionBudget for the Indexer component
@@ -46,6 +57,13 @@ func (b *IndexerPDBBuilder) Build() *policyv1.PodDisruptionBudget {
 	// Indexer StatefulSets use constants.ComponentIndexer as component label
 	selector := &metav1.LabelSelector{
 		MatchLabels: constants.SelectorLabels(b.cluster.Name, constants.ComponentIndexer),
+	}
+	if len(b.excludedNodePools) > 0 {
+		selector.MatchExpressions = []metav1.LabelSelectorRequirement{{
+			Key:      constants.LabelNodePool,
+			Operator: metav1.LabelSelectorOpNotIn,
+			Values:   b.excludedNodePools,
+		}}
 	}
 
 	// Build the PDB
@@ -60,35 +78,59 @@ func (b *IndexerPDBBuilder) Build() *policyv1.PodDisruptionBudget {
 		},
 	}
 
-	// Check for PDB configuration - MaxUnavailable takes priority over MinAvailable
-	// (only one can be set on a PDB, not both)
-	if b.cluster.Spec.Indexer != nil && b.cluster.Spec.Indexer.PodDisruptionBudget != nil {
-		pdbSpec := b.cluster.Spec.Indexer.PodDisruptionBudget
-		if pdbSpec.MaxUnavailable != nil {
-			// Use MaxUnavailable if explicitly set (takes priority)
-			pdb.Spec.MaxUnavailable = &intstr.IntOrString{
-				Type:   intstr.Int,
-				IntVal: *pdbSpec.MaxUnavailable,
-			}
-			return pdb
-		}
-		if pdbSpec.MinAvailable != nil {
-			// Use custom MinAvailable if set
-			pdb.Spec.MinAvailable = &intstr.IntOrString{
-				Type:   intstr.Int,
-				IntVal: *pdbSpec.MinAvailable,
-			}
-			return pdb
-		}
+	var pdbSpec *v1.PodDisruptionBudgetSpec
+	if b.cluster.Spec.Indexer != nil {
+		pdbSpec = b.cluster.Spec.Indexer.PodDisruptionBudget
 	}
-
-	// Default to MinAvailable if no explicit configuration
-	pdb.Spec.MinAvailable = &intstr.IntOrString{
-		Type:   intstr.Int,
-		IntVal: constants.DefaultIndexerPDBMinAvailable,
-	}
-
+	setIndexerDisruptionLimit(&pdb.Spec, pdbSpec)
 	return pdb
+}
+
+// setIndexerDisruptionLimit sets maxUnavailable or minAvailable from the PDB settings:
+// MaxUnavailable takes priority over MinAvailable (a PDB holds only one), and minAvailable
+// defaults to constants.DefaultIndexerPDBMinAvailable.
+func setIndexerDisruptionLimit(spec *policyv1.PodDisruptionBudgetSpec, pdbSpec *v1.PodDisruptionBudgetSpec) {
+	if pdbSpec != nil && pdbSpec.MaxUnavailable != nil {
+		spec.MaxUnavailable = &intstr.IntOrString{Type: intstr.Int, IntVal: *pdbSpec.MaxUnavailable}
+		return
+	}
+	minAvailable := constants.DefaultIndexerPDBMinAvailable
+	if pdbSpec != nil && pdbSpec.MinAvailable != nil {
+		minAvailable = *pdbSpec.MinAvailable
+	}
+	spec.MinAvailable = &intstr.IntOrString{Type: intstr.Int, IntVal: minAvailable}
+}
+
+// BuildIndexerNodePoolPDB builds the PodDisruptionBudget of one nodePool, selecting only that
+// pool's pods, from pool.podDisruptionBudget. It is named after the pool's StatefulSet.
+func BuildIndexerNodePoolPDB(cluster *v1.WazuhCluster, pool *v1.IndexerNodePoolSpec) *policyv1.PodDisruptionBudget {
+	selector := constants.SelectorLabels(cluster.Name, constants.ComponentIndexer)
+	selector[constants.LabelNodePool] = pool.Name
+	labels := constants.CommonLabels(cluster.Name, constants.ComponentIndexer, cluster.Spec.Version)
+	labels[constants.LabelNodePool] = pool.Name
+	pdb := &policyv1.PodDisruptionBudget{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      GetIndexerNodePoolPDBName(cluster.Name, pool.Name),
+			Namespace: cluster.Namespace,
+			Labels:    labels,
+		},
+		Spec: policyv1.PodDisruptionBudgetSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: selector},
+		},
+	}
+	setIndexerDisruptionLimit(&pdb.Spec, pool.PodDisruptionBudget)
+	return pdb
+}
+
+// GetIndexerNodePoolPDBName returns the name of a nodePool's PDB (its StatefulSet's name).
+func GetIndexerNodePoolPDBName(clusterName, poolName string) string {
+	return constants.IndexerNodePoolName(clusterName, poolName)
+}
+
+// ShouldCreateIndexerNodePoolPDB reports whether a nodePool gets its own PDB: its
+// podDisruptionBudget is enabled and it runs at least 2 pods (as the cluster-wide PDB).
+func ShouldCreateIndexerNodePoolPDB(pool *v1.IndexerNodePoolSpec) bool {
+	return pool.PodDisruptionBudget != nil && pool.PodDisruptionBudget.Enabled && pool.Replicas >= 2
 }
 
 // BuildWithMaxUnavailable creates a PDB using maxUnavailable instead of minAvailable

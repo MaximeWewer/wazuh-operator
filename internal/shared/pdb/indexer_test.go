@@ -472,3 +472,68 @@ func TestIndexerPDBBuilder_AdvancedMode_Build(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildIndexerNodePoolPDB(t *testing.T) {
+	cluster := &v1.WazuhCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "ns"},
+		Spec:       v1.WazuhClusterSpec{Version: "4.14.0"},
+	}
+	pool := &v1.IndexerNodePoolSpec{Name: "hot", Replicas: 3,
+		PodDisruptionBudget: &v1.PodDisruptionBudgetSpec{Enabled: true, MinAvailable: new(int32(2))}}
+
+	p := BuildIndexerNodePoolPDB(cluster, pool)
+	if p.Name != constants.IndexerNodePoolName("c", "hot") || p.Namespace != "ns" {
+		t.Errorf("name = %s/%s", p.Namespace, p.Name)
+	}
+	want := constants.SelectorLabels("c", constants.ComponentIndexer)
+	want[constants.LabelNodePool] = "hot"
+	for k, v := range want {
+		if p.Spec.Selector.MatchLabels[k] != v {
+			t.Errorf("selector %s = %q, want %q", k, p.Spec.Selector.MatchLabels[k], v)
+		}
+	}
+	if p.Labels[constants.LabelNodePool] != "hot" {
+		t.Error("missing nodePool label")
+	}
+	if p.Spec.MinAvailable == nil || p.Spec.MinAvailable.IntVal != 2 || p.Spec.MaxUnavailable != nil {
+		t.Errorf("limits = %+v", p.Spec)
+	}
+
+	pool.PodDisruptionBudget.MaxUnavailable = new(int32(1))
+	p = BuildIndexerNodePoolPDB(cluster, pool)
+	if p.Spec.MaxUnavailable == nil || p.Spec.MaxUnavailable.IntVal != 1 || p.Spec.MinAvailable != nil {
+		t.Errorf("maxUnavailable must take priority: %+v", p.Spec)
+	}
+}
+
+func TestShouldCreateIndexerNodePoolPDB(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pool v1.IndexerNodePoolSpec
+		want bool
+	}{
+		{"unset", v1.IndexerNodePoolSpec{Replicas: 3}, false},
+		{"disabled", v1.IndexerNodePoolSpec{Replicas: 3, PodDisruptionBudget: &v1.PodDisruptionBudgetSpec{}}, false},
+		{"single replica", v1.IndexerNodePoolSpec{Replicas: 1, PodDisruptionBudget: &v1.PodDisruptionBudgetSpec{Enabled: true}}, false},
+		{"enabled", v1.IndexerNodePoolSpec{Replicas: 2, PodDisruptionBudget: &v1.PodDisruptionBudgetSpec{Enabled: true}}, true},
+	} {
+		if got := ShouldCreateIndexerNodePoolPDB(&tc.pool); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestIndexerPDBBuilder_ExcludedNodePools(t *testing.T) {
+	cluster := &v1.WazuhCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "ns"},
+		Spec:       v1.WazuhClusterSpec{Indexer: &v1.WazuhIndexerClusterSpec{Replicas: 3}},
+	}
+	if exprs := NewIndexerPDBBuilder(cluster).Build().Spec.Selector.MatchExpressions; len(exprs) != 0 {
+		t.Errorf("simple mode selector changed: %+v", exprs)
+	}
+	exprs := NewIndexerPDBBuilder(cluster).WithExcludedNodePools([]string{"warm", "hot"}).Build().Spec.Selector.MatchExpressions
+	if len(exprs) != 1 || exprs[0].Key != constants.LabelNodePool || exprs[0].Operator != metav1.LabelSelectorOpNotIn ||
+		len(exprs[0].Values) != 2 || exprs[0].Values[0] != "hot" {
+		t.Errorf("exclusion = %+v", exprs)
+	}
+}

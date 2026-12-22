@@ -3274,14 +3274,33 @@ func computeClusterSettingsHash(settings *wazuhv1.ClusterSettingsSpec) string {
 	return patch.ComputeConfigHash(combined)
 }
 
-// reconcileIndexerPDB reconciles the PodDisruptionBudget for indexer pods
+// reconcileIndexerPDB reconciles the PodDisruptionBudgets of the indexer pods: the
+// cluster-wide one and, in nodePools mode, one per pool that sets podDisruptionBudget. The
+// pods of those pools are left out of the cluster-wide PDB (an eviction fails on a pod
+// selected by two PDBs).
 func (r *IndexerReconciler) reconcileIndexerPDB(ctx context.Context, cluster *wazuhv1.WazuhCluster) error {
+	if cluster.Spec.Indexer == nil || !cluster.Spec.Indexer.IsAdvancedMode() {
+		return r.reconcileClusterIndexerPDB(ctx, cluster, nil)
+	}
+	ownPDB, err := r.pruneNodePoolPDBs(ctx, cluster)
+	if err != nil {
+		return err
+	}
+	if err := r.reconcileClusterIndexerPDB(ctx, cluster, ownPDB); err != nil {
+		return err
+	}
+	return r.reconcileNodePoolPDBs(ctx, cluster)
+}
+
+// reconcileClusterIndexerPDB reconciles the cluster-wide indexer PDB, leaving out the pods of
+// the excluded nodePools. It is deleted when every nodePool of the spec is excluded.
+func (r *IndexerReconciler) reconcileClusterIndexerPDB(ctx context.Context, cluster *wazuhv1.WazuhCluster, excludedPools []string) error {
 	log := logf.FromContext(ctx)
 
 	pdbName := pdb.GetIndexerPDBName(cluster.Name)
 
 	// Check if PDB should exist
-	if !pdb.ShouldCreateIndexerPDB(cluster) {
+	if !pdb.ShouldCreateIndexerPDB(cluster) || allNodePoolsExcluded(cluster, excludedPools) {
 		// If PDB should not exist, delete it if it does
 		existing := &policyv1.PodDisruptionBudget{}
 		err := r.Get(ctx, types.NamespacedName{Name: pdbName, Namespace: cluster.Namespace}, existing)
@@ -3297,7 +3316,7 @@ func (r *IndexerReconciler) reconcileIndexerPDB(ctx context.Context, cluster *wa
 	}
 
 	// Build the PDB
-	builder := pdb.NewIndexerPDBBuilder(cluster)
+	builder := pdb.NewIndexerPDBBuilder(cluster).WithExcludedNodePools(excludedPools)
 	indexerPDB := builder.Build()
 
 	// Warn if minAvailable >= total replicas (will block all disruptions)

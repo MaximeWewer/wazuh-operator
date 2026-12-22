@@ -23,6 +23,9 @@ import (
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/MaximeWewer/wazuh-operator/internal/opensearch/api"
@@ -44,7 +47,8 @@ func TestRemovedNodePoolIsDrainedBeforeDeletion(t *testing.T) {
 	cluster := poolsCluster("1Gi") // 3 x 1Gi left for 6Gi of data
 	cluster.Spec.Indexer.NodePools[0].Name = "warm"
 	cluster.Spec.Indexer.NodePools[0].Replicas = 3
-	r := migrationTestReconciler(t, fos, indexerStatefulSet("c-indexer-hot", 1, "hot"), indexerStatefulSet("c-indexer-warm", 3, "warm"))
+	hotPDB := &policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: "c-indexer-hot", Namespace: "ns"}}
+	r := migrationTestReconciler(t, fos, indexerStatefulSet("c-indexer-hot", 1, "hot"), indexerStatefulSet("c-indexer-warm", 3, "warm"), hotPDB)
 	hot := func() *appsv1.StatefulSet {
 		sts := &appsv1.StatefulSet{}
 		if err := r.Get(ctx, types.NamespacedName{Name: "c-indexer-hot", Namespace: "ns"}, sts); err != nil {
@@ -96,6 +100,9 @@ func TestRemovedNodePoolIsDrainedBeforeDeletion(t *testing.T) {
 	cleanup()
 	if hot() != nil {
 		t.Error("the drained nodePool was not deleted")
+	}
+	if err := r.Get(ctx, types.NamespacedName{Name: "c-indexer-hot", Namespace: "ns"}, &policyv1.PodDisruptionBudget{}); !apierrors.IsNotFound(err) {
+		t.Errorf("the PDB of the removed nodePool was not deleted: %v", err)
 	}
 	if fos.exclude != "" || len(fos.voting) > 0 {
 		t.Errorf("exclusions left: allocation %q, voting %v", fos.exclude, fos.voting)
