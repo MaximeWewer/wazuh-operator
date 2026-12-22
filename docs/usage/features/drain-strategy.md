@@ -50,7 +50,7 @@ spec:
 
 | Field                   | Default | Description                               |
 | ----------------------- | ------- | ----------------------------------------- |
-| `enabled`               | true    | Relocate shards before pod termination    |
+| `enabled`               | true    | Relocate shards before pod termination. On unless set to `false`, also without a `drain` block |
 | `timeout`               | 30m     | Maximum time to wait for shard relocation |
 | `healthCheckInterval`   | 10s     | Interval between shard status checks      |
 | `minGreenHealthTimeout` | 5m      | Wait for green cluster health before the drain |
@@ -78,10 +78,16 @@ spec:
 When you reduce the indexer replicas, the operator:
 
 1. **Detects the scale-down**: the requested replicas are below the current count.
-2. **Sets an allocation exclusion**: OpenSearch stops allocating shards to the target nodes.
-3. **Monitors relocation**: it tracks the shards moving to the remaining nodes.
-4. **Verifies completion**: no shard remains on the excluded nodes.
-5. **Allows pod removal**: the StatefulSet can now remove the pod.
+2. **Checks the remaining nodes**: the cluster is green with no shard moving, the remaining data nodes can hold the replicas of every index (`number_of_replicas` + 1 nodes) and have the disk space for the data, and no other operation set an allocation exclusion.
+3. **Sets the exclusions**: OpenSearch stops allocating shards to all the removed nodes at once, and the cluster-manager eligible ones leave the voting configuration.
+4. **Monitors relocation**: it tracks the shards moving to the remaining nodes.
+5. **Verifies completion**: no shard remains on the excluded nodes.
+6. **Allows pod removal**: the StatefulSet scales down.
+7. **Lifts the exclusions**: once the removed pods are gone, not before, so no shard moves back onto them.
+
+Until the drain completes, the indexer StatefulSet keeps its current replicas; the rest of the cluster keeps reconciling. A failed pre-check, an unreachable OpenSearch, an unreadable shard count or a failed drain holds the scale-down, with a `IndexerScaleDownHeld` or `DrainFailed` warning event and a message in `status.drain.indexer`; a failed drain starts again on a later reconcile. Restoring the replicas during the drain cancels it and lifts its exclusions. In `nodePools` mode one pool drains at a time: a second pool scaling down waits for the first one's pods to be gone.
+
+To scale down without moving the shards, set `spec.drain.indexer.enabled: false`.
 
 ### Example: Scale from 3 to 2 Indexers
 
@@ -99,9 +105,12 @@ spec:
 
 The operator then:
 
-1. Excludes `<cluster>-indexer-2` from shard allocation.
+1. Excludes `<cluster>-indexer-2` from shard allocation and from the voting configuration.
 2. Waits until all shards have left `<cluster>-indexer-2`.
 3. Lets the StatefulSet terminate `<cluster>-indexer-2`.
+4. Lifts the exclusions once the pod is gone.
+
+From 3 to 1, `<cluster>-indexer-1` and `<cluster>-indexer-2` are drained together. This needs indices with no replica (or `auto_expand_replicas`), as one data node remains.
 
 ## Manager Drain Process
 
