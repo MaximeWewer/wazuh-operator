@@ -459,6 +459,25 @@ func (b *DashboardDeploymentBuilder) Build() *appsv1.Deployment {
 			// real users fine. /api/status answers 200 under every auth type - but only because the
 			// generated config lists it in opensearch_security.auth.unauthenticated_routes, which
 			// the security plugin defaults to empty. The two changes only work together.
+			// The first start optimizes the plugin bundles, which can take longer than the
+			// liveness budget (60s + 3x30s): give it up to 10 minutes before liveness starts.
+			StartupProbe: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					HTTPGet: &corev1.HTTPGetAction{
+						Path: constants.PathDashboardStatusAPI,
+						Port: intstr.FromInt(int(constants.PortDashboardHTTP)),
+						Scheme: func() corev1.URIScheme {
+							if b.enableSSL {
+								return corev1.URISchemeHTTPS
+							}
+							return corev1.URISchemeHTTP
+						}(),
+					},
+				},
+				PeriodSeconds:    10,
+				TimeoutSeconds:   5,
+				FailureThreshold: 60,
+			},
 			LivenessProbe: &corev1.Probe{
 				ProbeHandler: corev1.ProbeHandler{
 					HTTPGet: &corev1.HTTPGetAction{

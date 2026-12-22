@@ -1153,6 +1153,15 @@ Deployment/golden-dashboard:
               memory: 512Mi
           securityContext:
             allowPrivilegeEscalation: true
+          startupProbe:
+            failureThreshold: 60
+            httpGet:
+              path: /api/status
+              port: 5601
+              scheme: HTTPS
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 5
           terminationMessagePath: /dev/termination-log
           terminationMessagePolicy: File
           volumeMounts:
@@ -2105,6 +2114,13 @@ StatefulSet/golden-indexer:
             capabilities:
               drop:
               - ALL
+          startupProbe:
+            failureThreshold: 60
+            periodSeconds: 10
+            successThreshold: 1
+            tcpSocket:
+              port: 9200
+            timeoutSeconds: 5
           terminationMessagePath: /dev/termination-log
           terminationMessagePolicy: File
           volumeMounts:

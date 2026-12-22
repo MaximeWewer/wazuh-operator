@@ -351,6 +351,7 @@ func (b *NodePoolStatefulSetBuilder) Build() *appsv1.StatefulSet {
 			Env:          env,
 			EnvFrom:      b.envFrom,
 			VolumeMounts: volumeMounts,
+			StartupProbe: indexerStartupProbe(),
 			LivenessProbe: &corev1.Probe{
 				ProbeHandler: corev1.ProbeHandler{
 					TCPSocket: &corev1.TCPSocketAction{

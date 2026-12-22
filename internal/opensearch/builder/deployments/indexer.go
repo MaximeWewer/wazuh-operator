@@ -434,6 +434,7 @@ func (b *IndexerStatefulSetBuilder) Build() *appsv1.StatefulSet {
 			Env:          env,
 			EnvFrom:      b.envFrom,
 			VolumeMounts: volumeMounts,
+			StartupProbe: indexerStartupProbe(),
 			LivenessProbe: &corev1.Probe{
 				ProbeHandler: corev1.ProbeHandler{
 					TCPSocket: &corev1.TCPSocketAction{
@@ -888,4 +889,19 @@ func (b *IndexerStatefulSetBuilder) resolveUpdateStrategy() appsv1.StatefulSetUp
 		return b.updateStrategy
 	}
 	return appsv1.RollingUpdateStatefulSetStrategyType
+}
+
+// indexerStartupProbe gives the indexer up to 10 minutes to open its REST port. A cold
+// JVM with a large heap on slow disks can take longer than the liveness budget
+// (120s + 5x30s); liveness and readiness only start once this probe succeeds, so a
+// slow first start is no longer killed and restarted from scratch.
+func indexerStartupProbe() *corev1.Probe {
+	return &corev1.Probe{
+		ProbeHandler: corev1.ProbeHandler{
+			TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt(int(constants.PortIndexerREST))},
+		},
+		PeriodSeconds:    10,
+		TimeoutSeconds:   5,
+		FailureThreshold: 60,
+	}
 }
