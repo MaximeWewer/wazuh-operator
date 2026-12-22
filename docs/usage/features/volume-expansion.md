@@ -61,6 +61,8 @@ spec:
       storageSize: 40Gi # Increased from 20Gi
 ```
 
+With indexer `nodePools`, set `storageSize` on each pool instead: every pool's PVCs grow to that pool's size, and `spec.indexer.storageSize` is ignored.
+
 Apply the changes:
 
 ```bash
@@ -84,7 +86,7 @@ helm template wazuh-cluster ./charts/wazuh-cluster \
 
 ### Check WazuhCluster Status
 
-The operator reports progress in `status.volumeExpansion`, with one entry per component (`indexerExpansion`, `managerMasterExpansion`, `managerWorkersExpansion`):
+The operator reports progress in `status.volumeExpansion`, with one entry per component (`indexerExpansion`, `managerMasterExpansion`, `managerWorkersExpansion`). With indexer `nodePools`, `indexerExpansion` covers the PVCs of all pools, and `requestedSize` lists the distinct pool sizes:
 
 ```bash
 kubectl get wazuhcluster wazuh -o jsonpath='{.status.volumeExpansion}' | jq
