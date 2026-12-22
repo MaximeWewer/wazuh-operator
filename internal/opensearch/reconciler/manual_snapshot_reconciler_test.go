@@ -17,15 +17,46 @@ limitations under the License.
 package reconciler
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	wazuhv1 "github.com/MaximeWewer/wazuh-operator/api/v1"
+	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
 )
+
+func TestManualSnapshotReconciler_updateStatusCondition(t *testing.T) {
+	tests := []struct {
+		phase wazuhv1.SnapshotPhase
+		want  metav1.ConditionStatus
+	}{
+		{wazuhv1.SnapshotPhaseCompleted, metav1.ConditionTrue},
+		{wazuhv1.SnapshotPhasePartial, metav1.ConditionFalse},
+		{wazuhv1.SnapshotPhaseFailed, metav1.ConditionFalse},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.phase), func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			_ = wazuhv1.AddToScheme(scheme)
+			snap := &wazuhv1.OpenSearchSnapshot{ObjectMeta: metav1.ObjectMeta{Name: "s", Namespace: "ns"}}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(snap).WithStatusSubresource(snap).Build()
+			r := NewManualSnapshotReconciler(c, scheme, nil)
+			if err := r.updateStatus(context.Background(), snap, tt.phase, "", "msg"); err != nil {
+				t.Fatal(err)
+			}
+			cond := meta.FindStatusCondition(snap.Status.Conditions, constants.ConditionTypeSnapshotComplete)
+			if cond == nil || cond.Status != tt.want {
+				t.Errorf("condition = %+v, want status %s", cond, tt.want)
+			}
+		})
+	}
+}
 
 func TestManualSnapshotReconciler_generateSnapshotName(t *testing.T) {
 	scheme := runtime.NewScheme()

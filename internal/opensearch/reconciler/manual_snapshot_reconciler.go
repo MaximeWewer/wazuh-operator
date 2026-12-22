@@ -310,7 +310,7 @@ func (r *ManualSnapshotReconciler) updateStatus(ctx context.Context, snapshot *w
 	case wazuhv1.SnapshotPhaseFailed:
 		reason = "SnapshotFailed"
 	case wazuhv1.SnapshotPhasePartial:
-		conditionStatus = metav1.ConditionTrue
+		// Some shards were not snapshotted: not a complete snapshot.
 		reason = "SnapshotPartial"
 	}
 
