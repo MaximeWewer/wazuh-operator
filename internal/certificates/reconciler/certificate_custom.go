@@ -17,6 +17,7 @@ limitations under the License.
 package reconciler
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/pem"
@@ -267,9 +268,49 @@ func (r *CertificateReconciler) ensureCustomCertSecret(ctx context.Context, clus
 		return nil
 	}
 
+	// Date the change, so the indexer rollout measures its grace period from the
+	// upload and not from the certificate's NotBefore.
+	if existing.Annotations == nil {
+		existing.Annotations = map[string]string{}
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	caChanged, certsChanged := customCertChanges(existing.Data, data)
+	if caChanged {
+		existing.Annotations[constants.AnnotationCAUpdatedAt] = now
+	}
+	if certsChanged {
+		existing.Annotations[constants.AnnotationCertsUpdatedAt] = now
+	}
+
 	// Update existing secret data
 	existing.Data = data
 	existing.Labels = secret.Labels
 	log.V(1).Info("Updating custom cert secret", "secret", secretName)
 	return r.Update(ctx, existing)
+}
+
+// customCAKeys are the keys of a component certs Secret that hold a CA certificate.
+var customCAKeys = map[string]bool{constants.SecretKeyRootCA: true, constants.SecretKeyCACert: true}
+
+// customCertChanges reports whether the CA entries and the other entries differ between
+// the live and the desired data of a component certs Secret.
+func customCertChanges(live, desired map[string][]byte) (caChanged, certsChanged bool) {
+	keys := map[string]bool{}
+	for k := range live {
+		keys[k] = true
+	}
+	for k := range desired {
+		keys[k] = true
+	}
+	for k := range keys {
+		if bytes.Equal(live[k], desired[k]) {
+			continue
+		}
+		if customCAKeys[k] {
+			caChanged = true
+		} else {
+			certsChanged = true
+		}
+	}
+	return caChanged, certsChanged
 }

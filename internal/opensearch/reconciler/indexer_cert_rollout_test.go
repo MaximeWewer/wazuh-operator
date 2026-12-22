@@ -133,7 +133,7 @@ func TestStaleCertPod(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			pod, reason := staleCertPod(tt.pods, tt.leaf, tt.ca, now)
+			pod, reason := staleCertPod(tt.pods, tt.leaf, tt.leaf.NotBefore, tt.ca, now)
 			if pod != tt.wantPod || reason != tt.wantReason {
 				t.Errorf("staleCertPod() = (%q, %q), want (%q, %q)", pod, reason, tt.wantPod, tt.wantReason)
 			}
@@ -497,5 +497,49 @@ func TestStatefulSetRollingOut(t *testing.T) {
 				t.Errorf("statefulSetRollingOut() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// A user certificate issued long before its upload gets the grace period from the upload,
+// and a user CA uploaded under root-ca.pem rolls the pods started before it.
+func TestIndexerSecretCertsUserUpload(t *testing.T) {
+	now := time.Now()
+	uploaded := now.Add(-time.Minute).UTC().Truncate(time.Second)
+	leaf, leafPEM := testCert(t, now.Add(-30*24*time.Hour))
+	_, caPEM := testCert(t, now.Add(-365*24*time.Hour))
+	oldLeaf, _ := testCert(t, now.Add(-60*24*time.Hour))
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: constants.IndexerCertsName("c"), Namespace: "ns",
+			Annotations: map[string]string{
+				constants.AnnotationCertsUpdatedAt: uploaded.Format(time.RFC3339),
+				constants.AnnotationCAUpdatedAt:    uploaded.Format(time.RFC3339),
+			},
+		},
+		Data: map[string][]byte{constants.SecretKeyTLSCert: leafPEM, constants.SecretKeyRootCA: caPEM},
+	}
+	r := &IndexerReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()}
+
+	got, leafSince, caSince, err := r.indexerSecretCerts(context.Background(), "ns", "c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Equal(leaf) || !leafSince.Equal(uploaded) || !caSince.Equal(uploaded) {
+		t.Fatalf("leafSince = %v, caSince = %v, want both %v", leafSince, caSince, uploaded)
+	}
+
+	// The pod still serves the previous certificate, but the upload is a minute old:
+	// hot reload still has time.
+	serving := []podCertState{{Name: "p-0", Served: oldLeaf, StartedAt: uploaded.Add(time.Second)}}
+	if pod, _ := staleCertPod(serving, leaf, leafSince, time.Time{}, now); pod != "" {
+		t.Fatalf("rolled %s within the grace period after the upload", pod)
+	}
+	// A pod started before the new user CA must restart to trust it.
+	started := []podCertState{{Name: "p-0", StartedAt: uploaded.Add(-time.Hour)}}
+	if pod, reason := staleCertPod(started, leaf, leafSince, caSince, now); pod != "p-0" || reason != certStaleReasonCA {
+		t.Fatalf("staleCertPod() = (%q, %q), want (p-0, %q)", pod, reason, certStaleReasonCA)
 	}
 }

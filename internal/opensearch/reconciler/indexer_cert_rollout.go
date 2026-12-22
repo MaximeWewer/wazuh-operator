@@ -120,13 +120,16 @@ func (p podCertState) conclusive() bool {
 // A pod started before the CA is stale at once (the trust store is not hot reloaded); a node
 // certificate gets CertRolloutGracePeriod to hot reload before the served leaf (or, for a pod
 // that could not be probed, its start time) is held against it.
-func staleCertPod(pods []podCertState, leaf *x509.Certificate, caNotBefore, now time.Time) (pod, reason string) {
+//
+// leafSince and caSince are when the pods could first have picked up the leaf and the CA:
+// their NotBefore, or later when the operator copied a user certificate into the Secret.
+func staleCertPod(pods []podCertState, leaf *x509.Certificate, leafSince, caSince, now time.Time) (pod, reason string) {
 	for _, p := range pods {
-		if !caNotBefore.IsZero() && !p.StartedAt.IsZero() && p.StartedAt.Before(caNotBefore) {
+		if !caSince.IsZero() && !p.StartedAt.IsZero() && p.StartedAt.Before(caSince) {
 			return p.Name, certStaleReasonCA
 		}
 	}
-	if now.Sub(leaf.NotBefore) < CertRolloutGracePeriod {
+	if now.Sub(leafSince) < CertRolloutGracePeriod {
 		return "", ""
 	}
 	for _, p := range pods {
@@ -136,7 +139,7 @@ func staleCertPod(pods []podCertState, leaf *x509.Certificate, caNotBefore, now 
 			}
 			continue
 		}
-		if !p.StartedAt.IsZero() && p.StartedAt.Before(leaf.NotBefore) {
+		if !p.StartedAt.IsZero() && p.StartedAt.Before(leafSince) {
 			return p.Name, certStaleReasonStarted
 		}
 	}
@@ -194,7 +197,7 @@ func (r *IndexerReconciler) staleCertPodOf(ctx context.Context, clusterName stri
 		return "", ""
 	}
 
-	leaf, caNotBefore, err := r.indexerSecretCerts(ctx, sts.Namespace, clusterName)
+	leaf, leafSince, caSince, err := r.indexerSecretCerts(ctx, sts.Namespace, clusterName)
 	if err != nil {
 		log.V(1).Info("Cannot read the indexer certificates, skipping the certificate check", "error", err)
 		return "", ""
@@ -206,33 +209,54 @@ func (r *IndexerReconciler) staleCertPodOf(ctx context.Context, clusterName stri
 	}
 
 	now := time.Now()
-	probe := now.Sub(leaf.NotBefore) >= CertRolloutGracePeriod
+	probe := now.Sub(leafSince) >= CertRolloutGracePeriod
 	states := r.podCertStates(ctx, pods, probe)
-	pod, reason = staleCertPod(states, leaf, caNotBefore, now)
+	pod, reason = staleCertPod(states, leaf, leafSince, caSince, now)
 	if pod == "" && probe && allConclusive(states) {
 		r.certVerified.Store(key, secretHash)
 	}
 	return pod, reason
 }
 
-// indexerSecretCerts returns the node leaf of the indexer certs Secret and the latest NotBefore
-// of its CA bundle.
-func (r *IndexerReconciler) indexerSecretCerts(ctx context.Context, namespace, clusterName string) (*x509.Certificate, time.Time, error) {
+// indexerSecretCerts returns the node leaf of the indexer certs Secret, and when the pods
+// could first have picked up that leaf and the CA bundle: the latest NotBefore, or the time
+// the operator copied a user certificate into the Secret when that is later.
+func (r *IndexerReconciler) indexerSecretCerts(ctx context.Context, namespace, clusterName string) (leaf *x509.Certificate, leafSince, caSince time.Time, err error) {
 	secret := &corev1.Secret{}
 	if err := r.Get(ctx, types.NamespacedName{Name: constants.IndexerCertsName(clusterName), Namespace: namespace}, secret); err != nil {
-		return nil, time.Time{}, err
+		return nil, time.Time{}, time.Time{}, err
 	}
 	leaves := parsePEMCertificates(secret.Data[constants.SecretKeyTLSCert])
 	if len(leaves) == 0 {
-		return nil, time.Time{}, errors.New("no certificate under " + constants.SecretKeyTLSCert)
+		return nil, time.Time{}, time.Time{}, errors.New("no certificate under " + constants.SecretKeyTLSCert)
 	}
-	var caNotBefore time.Time
-	for _, ca := range parsePEMCertificates(secret.Data[constants.SecretKeyCACert]) {
-		if ca.NotBefore.After(caNotBefore) {
-			caNotBefore = ca.NotBefore
-		}
+	leaf = leaves[0]
+	leafSince = laterOf(leaf.NotBefore, annotationTime(secret, constants.AnnotationCertsUpdatedAt))
+	// Operator certificates keep the CA under ca.crt, user certificates under root-ca.pem.
+	cas := parsePEMCertificates(secret.Data[constants.SecretKeyCACert])
+	cas = append(cas, parsePEMCertificates(secret.Data[constants.SecretKeyRootCA])...)
+	for _, ca := range cas {
+		caSince = laterOf(caSince, ca.NotBefore)
 	}
-	return leaves[0], caNotBefore, nil
+	caSince = laterOf(caSince, annotationTime(secret, constants.AnnotationCAUpdatedAt))
+	return leaf, leafSince, caSince, nil
+}
+
+// annotationTime parses an RFC 3339 annotation of obj, zero when absent or invalid.
+func annotationTime(obj client.Object, key string) time.Time {
+	t, err := time.Parse(time.RFC3339, obj.GetAnnotations()[key])
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+// laterOf returns the later of a and b.
+func laterOf(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // statefulSetPods lists the pods owned by sts.

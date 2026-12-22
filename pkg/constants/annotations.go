@@ -99,6 +99,16 @@ const (
 	// configuration once the migration ends, so it does not change and restart them.
 	AnnotationIndexerJoinExistingCluster = "wazuh.com/indexer-join-existing-cluster"
 
+	// AnnotationCertsUpdatedAt records (RFC 3339) when the operator last copied a new
+	// user-provided certificate into a component certs Secret. A user certificate is
+	// usually issued long before it is uploaded, so its NotBefore says nothing of when
+	// the pods could have picked it up.
+	AnnotationCertsUpdatedAt = "wazuh.com/certs-updated-at"
+
+	// AnnotationCAUpdatedAt records (RFC 3339) when the operator last copied a new
+	// user-provided CA into a component certs Secret.
+	AnnotationCAUpdatedAt = "wazuh.com/ca-updated-at"
+
 	// AnnotationConfigHash stores the hash of ConfigMap/Secret content for pod restart detection
 	AnnotationConfigHash = "wazuh.com/config-hash"
 
