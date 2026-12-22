@@ -797,6 +797,7 @@ Secret/golden-manager-certs:
   data:
     apid-key.pem: <secret>
     apid.pem: <secret>
+    manager-ca.pem: <secret>
     remoted-key.pem: <secret>
     remoted.pem: <secret>
     root-ca.pem: <secret>
@@ -1686,7 +1687,7 @@ StatefulSet/golden-manager-master:
             install -d -o 0 -g 0 -m 0700 /pvc/etc/ca
             install -o 0 -g 101 -m 0640 /certs-raw/root-ca.pem /pvc/etc/certs/root-ca.pem
             install -o 0 -g 101 -m 0640 /certs-raw/root-ca.pem /pvc/etc/certs/indexer-ca.pem
-            install -o 0 -g 101 -m 0640 /certs-raw/root-ca.pem /pvc/etc/ca/root-ca.pem
+            install -o 0 -g 101 -m 0640 /certs-raw/manager-ca.pem /pvc/etc/ca/root-ca.pem
             install -o 0 -g 101 -m 0640 /certs-raw/remoted.pem /pvc/etc/certs/remoted.pem
             install -o 0 -g 101 -m 0640 /certs-raw/remoted-key.pem /pvc/etc/certs/remoted-key.pem
             install -o 0 -g 101 -m 0640 /certs-raw/apid.pem /pvc/etc/certs/apid.pem
@@ -1959,7 +1960,7 @@ StatefulSet/golden-manager-worker:
             install -d -o 0 -g 0 -m 0700 /pvc/etc/ca
             install -o 0 -g 101 -m 0640 /certs-raw/root-ca.pem /pvc/etc/certs/root-ca.pem
             install -o 0 -g 101 -m 0640 /certs-raw/root-ca.pem /pvc/etc/certs/indexer-ca.pem
-            install -o 0 -g 101 -m 0640 /certs-raw/root-ca.pem /pvc/etc/ca/root-ca.pem
+            install -o 0 -g 101 -m 0640 /certs-raw/manager-ca.pem /pvc/etc/ca/root-ca.pem
             install -o 0 -g 101 -m 0640 /certs-raw/remoted.pem /pvc/etc/certs/remoted.pem
             install -o 0 -g 101 -m 0640 /certs-raw/remoted-key.pem /pvc/etc/certs/remoted-key.pem
             install -o 0 -g 101 -m 0640 /certs-raw/apid.pem /pvc/etc/certs/apid.pem

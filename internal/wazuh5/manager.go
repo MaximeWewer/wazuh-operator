@@ -199,7 +199,7 @@ func managerPrepareScript() string {
 		"install -d -o 0 -g 0 -m 0700 /pvc/etc/ca",
 		inst("0640", "/certs-raw/"+KeyRootCA, "/pvc/etc/certs/root-ca.pem"),
 		inst("0640", "/certs-raw/"+KeyRootCA, "/pvc/etc/certs/indexer-ca.pem"),
-		inst("0640", "/certs-raw/"+KeyRootCA, "/pvc/etc/ca/root-ca.pem"),
+		inst("0640", "/certs-raw/"+KeyManagerCA, "/pvc/etc/ca/root-ca.pem"),
 		inst("0640", "/certs-raw/"+KeyRemotedCert, "/pvc/etc/certs/remoted.pem"),
 		inst("0640", "/certs-raw/"+KeyRemotedKey, "/pvc/etc/certs/remoted-key.pem"),
 		inst("0640", "/certs-raw/"+KeyAPICert, "/pvc/etc/certs/apid.pem"),

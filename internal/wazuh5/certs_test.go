@@ -128,7 +128,20 @@ func TestCARotation(t *testing.T) {
 		t.Fatal("the indexer certificate was re-signed before the pods trust the new CA")
 	}
 
+	mgr, _, err := ManagerCertData(trustOf(old), n, "ns", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, _, _ = ManagerCertData(waiting, n, "ns", nil, mgr)
+	if !bytes.Equal(mgr[KeyManagerCA], old.CertificatePEM) {
+		t.Fatal("manager-ca.pem is not the single CA that signed the manager certificates")
+	}
+
 	ready, _ := NewTrust(ca, caData, func(time.Time) (bool, error) { return true, nil })
+	mgr, _, _ = ManagerCertData(ready, n, "ns", nil, mgr)
+	if !bytes.Equal(mgr[KeyManagerCA], ca.CertificatePEM) {
+		t.Fatal("manager-ca.pem did not move to the new CA with the manager certificates")
+	}
 	step2, _, _ := IndexerCertData(ready, n, "ns", step1)
 	if err := parseCert(t, step2[KeyIndexerCert]).CheckSignatureFrom(ca.Certificate); err != nil {
 		t.Fatalf("the indexer certificate is not signed by the new CA: %v", err)

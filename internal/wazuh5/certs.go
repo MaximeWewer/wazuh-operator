@@ -31,9 +31,12 @@ import (
 
 // Secret keys of the certificates. The file names are those the 5.0 images expect.
 const (
-	KeyCACert       = "ca.crt"
-	KeyCAKey        = "ca.key"
-	KeyRootCA       = "root-ca.pem"
+	KeyCACert = "ca.crt"
+	KeyCAKey  = "ca.key"
+	KeyRootCA = "root-ca.pem"
+	// KeyManagerCA is the single CA that signed the manager certificates: the manager
+	// refuses a bundle in etc/ca/root-ca.pem, which it publishes to the agents.
+	KeyManagerCA    = "manager-ca.pem"
 	KeyIndexerCert  = "indexer.pem"
 	KeyIndexerKey   = "indexer-key.pem"
 	KeyAdminCert    = "admin.pem"
@@ -241,6 +244,16 @@ func ManagerCertData(t *Trust, n Names, namespace string, agentAddresses []strin
 			return nil, false, fmt.Errorf("generate %s certificate: %w", pair.cn, err)
 		}
 		out[pair.cert], out[pair.key], changed = c.CertificatePEM, c.PrivateKeyPEM, true
+	}
+	issuer := ca.CertificatePEM
+	if t.Previous != nil {
+		if remoted := firstCert(out[KeyRemotedCert]); remoted != nil && remoted.CheckSignatureFrom(ca.Certificate) != nil &&
+			remoted.CheckSignatureFrom(t.Previous) == nil {
+			issuer = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: t.Previous.Raw})
+		}
+	}
+	if setIfDifferent(out, KeyManagerCA, issuer) {
+		changed = true
 	}
 	return out, changed, nil
 }
