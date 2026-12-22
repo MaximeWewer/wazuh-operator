@@ -2688,8 +2688,8 @@ func (r *IndexerReconciler) reconcileNodePoolStatefulSet(
 	if pool.Tolerations != nil {
 		stsBuilder.WithTolerations(pool.Tolerations)
 	}
-	if pool.Affinity != nil {
-		stsBuilder.WithAffinity(pool.Affinity)
+	if affinity := nodePoolAffinity(cluster, pool); affinity != nil {
+		stsBuilder.WithAffinity(affinity)
 	}
 	if len(pool.TopologySpreadConstraints) > 0 {
 		stsBuilder.WithTopologySpreadConstraints(pool.TopologySpreadConstraints)
@@ -2700,6 +2700,7 @@ func (r *IndexerReconciler) reconcileNodePoolStatefulSet(
 	if len(pool.PodAnnotations) > 0 {
 		stsBuilder.WithPodAnnotations(pool.PodAnnotations)
 	}
+	applyIndexerSpecToNodePool(stsBuilder, cluster)
 
 	// Wire extra volumes, init containers, and sidecar containers from nodePool spec
 	poolVolumes := pool.ExtraVolumes
@@ -2850,6 +2851,16 @@ func (r *IndexerReconciler) reconcileNodePoolStatefulSet(
 		}
 		updateReason += "pod template changed"
 	}
+	// The update strategy lives outside the pod template. Only the type is compared: the
+	// API server defaults the RollingUpdate partition the builder sets anyway.
+	if found.Spec.UpdateStrategy.Type != sts.Spec.UpdateStrategy.Type {
+		needsUpdate = true
+		if updateReason != "" {
+			updateReason += ", "
+		}
+		updateReason += fmt.Sprintf("updateStrategy: %s->%s", found.Spec.UpdateStrategy.Type, sts.Spec.UpdateStrategy.Type)
+	}
+	r.checkNodePoolStorageClass(cluster, pool, found, sts)
 
 	// Check config hash change
 	existingConfigHash := ""
@@ -2914,6 +2925,86 @@ func (r *IndexerReconciler) reconcileNodePoolStatefulSet(
 	}
 
 	return nil
+}
+
+// nodePoolAffinity returns the affinity of a nodePool's pods: the pool's own, plus the
+// cluster-level spec.indexer.antiAffinity rule (as in simple mode). A pool that sets its own
+// podAntiAffinity keeps it alone: the pool-level setting takes precedence.
+func nodePoolAffinity(cluster *wazuhv1.WazuhCluster, pool *wazuhv1.IndexerNodePoolSpec) *corev1.Affinity {
+	if !affinityutil.ShouldApplyIndexerAntiAffinity(cluster) ||
+		(pool.Affinity != nil && pool.Affinity.PodAntiAffinity != nil) {
+		return pool.Affinity
+	}
+	clusterAntiAffinity := affinityutil.BuildIndexerAntiAffinity(cluster.Name, cluster.Spec.Indexer.AntiAffinity)
+	return affinityutil.MergeAntiAffinity(clusterAntiAffinity, pool.Affinity)
+}
+
+// applyIndexerSpecToNodePool applies the cluster-level spec.indexer settings every nodePool
+// inherits, the same way simple mode does: image (and pull policy), env, envFrom, the pod and
+// container security contexts, and the update strategy.
+func applyIndexerSpecToNodePool(stsBuilder *deployments.NodePoolStatefulSetBuilder, cluster *wazuhv1.WazuhCluster) {
+	spec := cluster.Spec.Indexer
+	if spec == nil {
+		return
+	}
+	if spec.Image != nil {
+		if spec.Image.PullPolicy != "" {
+			stsBuilder.WithImagePullPolicy(spec.Image.PullPolicy)
+		}
+		stsBuilder.WithImage(spec.Image.ResolveImage(constants.DefaultWazuhIndexerImage, cluster.Spec.Version))
+	}
+	if len(spec.Env) > 0 {
+		stsBuilder.WithEnv(spec.Env)
+	}
+	if len(spec.EnvFrom) > 0 {
+		stsBuilder.WithEnvFrom(spec.EnvFrom)
+	}
+	if spec.SecurityContext != nil {
+		stsBuilder.WithSecurityContext(spec.SecurityContext)
+	}
+	if spec.ContainerSecurityContext != nil {
+		stsBuilder.WithContainerSecurityContext(spec.ContainerSecurityContext)
+	}
+	if spec.UpdateStrategy != "" {
+		stsBuilder.WithUpdateStrategy(appsv1.StatefulSetUpdateStrategyType(spec.UpdateStrategy))
+	}
+}
+
+// checkNodePoolStorageClass reports a storageClass change of a nodePool. The volume claim
+// templates of a StatefulSet are immutable and the existing volumes keep their class, so the
+// change cannot be applied in place: the StatefulSet is left as it is, with a warning event
+// and a status message instead of a silent no-op. Size growth is handled by the volume
+// expansion; an unset class (the cluster default) is never reported.
+func (r *IndexerReconciler) checkNodePoolStorageClass(cluster *wazuhv1.WazuhCluster, pool *wazuhv1.IndexerNodePoolSpec, found, desired *appsv1.StatefulSet) {
+	want := dataStorageClass(desired)
+	if want == "" {
+		return
+	}
+	have := dataStorageClass(found)
+	if have == want {
+		return
+	}
+	if have == "" {
+		have = "the cluster default"
+	}
+	msg := fmt.Sprintf("storageClass %s cannot be applied in place: the volumes of nodePool %s keep %s "+
+		"(migrate the data to a new nodePool to change it)", want, pool.Name, have)
+	r.event(cluster, corev1.EventTypeWarning, "NodePoolStorageClassImmutable", msg)
+	if cluster.Status.Indexer != nil && cluster.Status.Indexer.NodePoolStatuses != nil {
+		status := cluster.Status.Indexer.NodePoolStatuses[pool.Name]
+		status.Message = msg
+		cluster.Status.Indexer.NodePoolStatuses[pool.Name] = status
+	}
+}
+
+// dataStorageClass returns the storageClass of the data volume claim template, "" when unset.
+func dataStorageClass(sts *appsv1.StatefulSet) string {
+	for _, vct := range sts.Spec.VolumeClaimTemplates {
+		if vct.Name == constants.VolumeNameIndexerData && vct.Spec.StorageClassName != nil {
+			return *vct.Spec.StorageClassName
+		}
+	}
+	return ""
 }
 
 // nodePoolCertHash returns the cert-hash annotation of a nodePool's pod template (see
