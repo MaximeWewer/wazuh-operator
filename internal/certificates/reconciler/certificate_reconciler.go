@@ -246,26 +246,12 @@ func (r *CertificateReconciler) ReconcileWithHashes(ctx context.Context, cluster
 	caResult := caReconcileResult.CAResult
 	caRenewed := caReconcileResult.Renewed
 
-	// If CA renewal is pending (waiting for maintenance window), skip child cert reconciliation
-	// and return early with the pending status
+	// A CA renewal waiting for its maintenance window does not hold back the other
+	// certificates: the current CA is still valid, so a leaf that comes due is
+	// renewed with it. The CA renewal re-signs every leaf once it happens.
 	if caReconcileResult.RenewalPending {
 		log.Info("CA renewal pending - waiting for maintenance window",
 			"nextWindow", caReconcileResult.NextMaintenanceWindow)
-		result := &CertHashResult{
-			CARenewalPending:     true,
-			CARenewalScheduledAt: caReconcileResult.NextMaintenanceWindow,
-		}
-		// Still collect hashes from existing secrets
-		existingResult, _ := r.collectCertHashes(ctx, cluster)
-		if existingResult != nil {
-			result.DashboardCertHash = existingResult.DashboardCertHash
-			result.IndexerCertHash = existingResult.IndexerCertHash
-			result.ManagerMasterCertHash = existingResult.ManagerMasterCertHash
-			result.ManagerWorkerCertHash = existingResult.ManagerWorkerCertHash
-			result.AdminCertHash = existingResult.AdminCertHash
-			result.CACertHash = existingResult.CACertHash
-		}
-		return result, nil
 	}
 
 	// Reconcile Manager certificates
@@ -304,6 +290,8 @@ func (r *CertificateReconciler) ReconcileWithHashes(ctx context.Context, cluster
 	// Set CARenewed flag so the controller knows to restart the indexer
 	if result != nil {
 		result.CARenewed = caRenewed
+		result.CARenewalPending = caReconcileResult.RenewalPending
+		result.CARenewalScheduledAt = caReconcileResult.NextMaintenanceWindow
 		result.IndexerCertsRenewed = indexerCertsRenewed
 
 		if caRenewed {
