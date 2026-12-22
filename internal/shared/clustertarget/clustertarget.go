@@ -177,7 +177,10 @@ func FromWazuhClusterV5(cluster *wazuhv1alpha1.WazuhClusterV5) *Target {
 	// The passwords the components use now, which may lag the desired ones
 	// while they are rotated.
 	credentials := n.AppliedCredentials()
-	ca := &SecretKeyRef{Name: n.CA(), Keys: []string{wazuh5.KeyCACert}}
+	// The trust bundle of each component, which holds the previous CA during a rotation.
+	bundle := func(secret string) *SecretKeyRef {
+		return &SecretKeyRef{Name: secret, Keys: []string{wazuh5.KeyRootCA}}
+	}
 	return &Target{
 		Kind:             wazuhv1.ClusterKindWazuhClusterV5,
 		Name:             cluster.Name,
@@ -188,13 +191,13 @@ func FromWazuhClusterV5(cluster *wazuhv1alpha1.WazuhClusterV5) *Target {
 		IndexerURL:       wazuh5.IndexerURL(n, cluster.Namespace),
 		AdminUsername:    wazuh5.IndexerAdminUser,
 		AdminPasswordRef: SecretKeyRef{Name: credentials, Keys: []string{wazuh5.KeyIndexerAdmin}},
-		IndexerCARef:     *ca,
+		IndexerCARef:     *bundle(n.IndexerCerts()),
 		DashboardURL:     wazuh5.DashboardURL(n, cluster.Namespace),
-		DashboardCARef:   ca,
+		DashboardCARef:   bundle(n.DashboardCerts()),
 		APIURL:           wazuh5.ManagerAPIURL(n, cluster.Namespace),
 		APIUsername:      wazuh5.ManagerAPIUser,
 		APIPasswordRef:   &SecretKeyRef{Name: credentials, Keys: []string{wazuh5.KeyManagerAPI}},
-		APICARef:         ca,
+		APICARef:         bundle(n.ManagerCerts()),
 	}
 }
 
