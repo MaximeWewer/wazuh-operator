@@ -92,6 +92,16 @@ func (r *CertificateReconciler) loadCABundle(ctx context.Context, cluster *wazuh
 	if err := r.Get(ctx, types.NamespacedName{Name: cluster.Name + "-ca", Namespace: cluster.Namespace}, secret); err != nil {
 		return nil, fmt.Errorf("failed to read CA secret: %w", err)
 	}
+	// A CA renewed in this pass is not in the cached Secret yet: what the cache holds is the
+	// CA the pods trust, so it becomes the previous one and the leaves wait for the restart.
+	if cached := secret.Data[constants.SecretKeyCACert]; len(cached) > 0 {
+		if old := firstCertificate(cached); old != nil && !old.Equal(ca.Certificate) {
+			b.trustPEM = joinPEM(ca.CertificatePEM, cached)
+			b.resignLeaves = false
+			logf.FromContext(ctx).Info("CA renewed in this pass: the certificates are re-signed once the pods trust it")
+			return b, nil
+		}
+	}
 	prevPEM := secret.Data[constants.SecretKeyCAPrevious]
 	if len(prevPEM) == 0 {
 		return b, nil

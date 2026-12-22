@@ -241,3 +241,50 @@ func TestExpiredPreviousCADropped(t *testing.T) {
 		t.Fatal("the indexer Secret still trusts the expired CA")
 	}
 }
+
+// staleCAClient serves a fixed copy of the CA Secret, as the informer cache does until it
+// sees the update the reconcile just made.
+type staleCAClient struct {
+	client.Client
+	snapshot *corev1.Secret
+}
+
+func (c staleCAClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if s, ok := obj.(*corev1.Secret); ok && key.Name == c.snapshot.Name {
+		c.snapshot.DeepCopyInto(s)
+		return nil
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
+}
+
+// A CA renewed in a pass that reads the CA Secret back from a stale cache must still hold
+// the leaves until the pods trust the new CA.
+func TestCARotationWithStaleCache(t *testing.T) {
+	f, oldCA := newCertFixture(t, false, 40*24*time.Hour)
+	f.reconcile()
+	before := f.leaf(constants.IndexerCertsName("c"))
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "c-indexer-0", Namespace: "ns",
+			Labels: map[string]string{constants.LabelWazuhCluster: "c"}},
+		Spec: corev1.PodSpec{Volumes: []corev1.Volume{{Name: "certs", VolumeSource: corev1.VolumeSource{
+			Secret: &corev1.SecretVolumeSource{SecretName: constants.IndexerCertsName("c")}}}}},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning, StartTime: &metav1.Time{Time: time.Now().Add(-time.Hour)}},
+	}
+	if err := f.c.Create(f.ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+
+	f.r.Client = staleCAClient{Client: f.c, snapshot: f.secret("c-ca")}
+	f.cluster.Spec.TLS.CAMaintenance.AutoRestart = new(true)
+	if res := f.reconcile(); !res.CARenewed {
+		t.Fatal("the CA was not renewed")
+	}
+	newCAPEM := f.secret("c-ca").Data[constants.SecretKeyCACert]
+	idx := f.secret(constants.IndexerCertsName("c"))
+	if !f.leaf(constants.IndexerCertsName("c")).Equal(before) {
+		t.Fatal("the indexer certificate was re-signed before the pods trust the new CA")
+	}
+	if !bytes.Equal(idx.Data[constants.SecretKeyCACert], joinPEM(newCAPEM, oldCA.CertificatePEM)) {
+		t.Fatal("the indexer Secret does not trust both CAs")
+	}
+}
