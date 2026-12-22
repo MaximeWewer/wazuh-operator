@@ -1256,6 +1256,14 @@ func (r *WazuhClusterReconciler) updateStatus(ctx context.Context, cluster *wazu
 			} else {
 				componentHealths["indexer"] = metrics.ClusterHealthUnknown
 			}
+			// Running pods do not mean a usable indexer: a red cluster has unassigned
+			// primary shards, so searches and writes on those indices fail.
+			if status != nil && r.IndexerReconciler.LastClusterHealth(cluster) == "red" {
+				allReady = false
+				status.Phase = wazuhv1.ComponentStatusPhaseDegraded
+				status.Message = "OpenSearch cluster health is red: some primary shards are unassigned"
+				componentHealths["indexer"] = metrics.ClusterHealthRed
+			}
 			metrics.SetClusterComponentHealth(cluster.Name, cluster.Namespace, "indexer", componentHealths["indexer"])
 		}
 
@@ -1349,6 +1357,21 @@ func (r *WazuhClusterReconciler) updateStatus(ctx context.Context, cluster *wazu
 		// Copy rolling restart status from working cluster
 		latestCluster.Status.RollingRestart = cluster.Status.RollingRestart
 
+		// Report the indexer cluster health as the Degraded condition.
+		indexerHealth := r.IndexerReconciler.LastClusterHealth(cluster)
+		indexerRed := indexerHealth == "red"
+		switch indexerHealth {
+		case "red":
+			r.updateCondition(latestCluster, wazuhv1.ConditionTypeDegraded, metav1.ConditionTrue, "IndexerHealthRed",
+				"OpenSearch cluster health is red: some primary shards are unassigned")
+		case "yellow":
+			r.updateCondition(latestCluster, wazuhv1.ConditionTypeDegraded, metav1.ConditionTrue, "IndexerHealthYellow",
+				"OpenSearch cluster health is yellow: some replica shards are unassigned")
+		case "green":
+			r.updateCondition(latestCluster, wazuhv1.ConditionTypeDegraded, metav1.ConditionFalse, "IndexerHealthGreen",
+				"OpenSearch cluster health is green")
+		}
+
 		// Update overall phase
 		if allReady && latestCluster.Status.Indexer != nil && latestCluster.Status.Manager != nil && latestCluster.Status.Dashboard != nil {
 			latestCluster.Status.Phase = wazuhv1.ClusterPhaseRunning
@@ -1373,6 +1396,14 @@ func (r *WazuhClusterReconciler) updateStatus(ctx context.Context, cluster *wazu
 			}
 			// Collect agent metrics when cluster is ready (non-blocking, best-effort)
 			go r.collectWazuhAgentMetrics(latestCluster)
+		} else if indexerRed && latestCluster.Status.Phase == wazuhv1.ClusterPhaseRunning {
+			// The pods still run, but the indexer cannot serve every index: keep the
+			// phase and say the cluster is not ready.
+			r.updateCondition(latestCluster, wazuhv1.ConditionTypeReady, metav1.ConditionFalse, "IndexerHealthRed",
+				"OpenSearch cluster health is red: some primary shards are unassigned")
+			r.updateCondition(latestCluster, wazuhv1.ConditionTypeAvailable, metav1.ConditionFalse, "IndexerHealthRed",
+				"Some indices cannot be searched or written")
+			metrics.SetWazuhClusterStatus(latestCluster.Name, latestCluster.Namespace, false)
 		} else {
 			latestCluster.Status.Phase = wazuhv1.ClusterPhaseCreating
 			r.updateCondition(latestCluster, wazuhv1.ConditionTypeProgressing, metav1.ConditionTrue, "ComponentsStarting", "Waiting for components to be ready")

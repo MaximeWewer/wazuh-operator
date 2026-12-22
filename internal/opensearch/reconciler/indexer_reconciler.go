@@ -90,6 +90,31 @@ type IndexerReconciler struct {
 	certProber ServedCertProber
 	// certVerified maps a StatefulSet (namespace/name) to the certs Secret hash all its pods run.
 	certVerified sync.Map
+	// clusterHealth maps a cluster (namespace/name) to its last _cluster/health reading.
+	clusterHealth sync.Map
+}
+
+// clusterHealthReading is one _cluster/health status and when it was read.
+type clusterHealthReading struct {
+	status string
+	at     time.Time
+}
+
+// clusterHealthMaxAge is how long a health reading stays usable for the status.
+const clusterHealthMaxAge = 10 * time.Minute
+
+// LastClusterHealth returns the indexer cluster health ("green", "yellow" or "red")
+// read by the last metrics collection, or "" when it is unknown or too old.
+func (r *IndexerReconciler) LastClusterHealth(cluster *wazuhv1.WazuhCluster) string {
+	v, ok := r.clusterHealth.Load(cluster.Namespace + "/" + cluster.Name)
+	if !ok {
+		return ""
+	}
+	reading, ok := v.(clusterHealthReading)
+	if !ok || time.Since(reading.at) > clusterHealthMaxAge {
+		return ""
+	}
+	return reading.status
 }
 
 // NewIndexerReconciler creates a new IndexerReconciler
@@ -2674,6 +2699,7 @@ func (r *IndexerReconciler) CollectOpenSearchMetrics(ctx context.Context, cluste
 	if err != nil {
 		log.V(1).Info("Failed to get cluster health for metrics", "error", err)
 	} else {
+		r.clusterHealth.Store(cluster.Namespace+"/"+cluster.Name, clusterHealthReading{status: health.Status, at: time.Now()})
 		var healthStatus metrics.HealthStatus
 		switch health.Status {
 		case "green":
