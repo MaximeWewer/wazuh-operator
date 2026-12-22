@@ -222,7 +222,7 @@ nodePools:
     roles: [cluster_manager]
     podDisruptionBudget:
       enabled: true # required, or no PDB is created
-      maxUnavailable: 1 # or minAvailable (default 2); maxUnavailable wins if both are set
+      maxUnavailable: 1 # or minAvailable (default 2, at most replicas - 1); maxUnavailable wins if both are set
 ```
 
 The PDB is named after the pool's StatefulSet and is created when the pool runs at least 2 replicas. The pods of such pools are left out of the cluster-wide PDB, as Kubernetes cannot evict a pod selected by two PDBs. The operator deletes the PDB when the pool drops `podDisruptionBudget` or is removed.

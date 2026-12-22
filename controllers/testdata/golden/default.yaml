@@ -1354,6 +1354,34 @@ PodDisruptionBudget/golden-dashboard:
         app.kubernetes.io/instance: golden
         app.kubernetes.io/name: wazuh-dashboard
         wazuh.com/cluster: golden
+PodDisruptionBudget/golden-indexer:
+  apiVersion: policy/v1
+  kind: PodDisruptionBudget
+  metadata:
+    labels:
+      app.kubernetes.io/component: indexer
+      app.kubernetes.io/instance: golden
+      app.kubernetes.io/managed-by: wazuh-operator
+      app.kubernetes.io/name: wazuh-indexer
+      app.kubernetes.io/part-of: wazuh
+      app.kubernetes.io/version: 4.14.11
+      wazuh.com/cluster: golden
+      wazuh.com/managed-by: wazuh-operator
+    name: golden-indexer
+    namespace: NAMESPACE
+    ownerReferences:
+    - apiVersion: resources.wazuh.com/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: WazuhCluster
+      name: golden
+  spec:
+    minAvailable: 2
+    selector:
+      matchLabels:
+        app.kubernetes.io/instance: golden
+        app.kubernetes.io/name: wazuh-indexer
+        wazuh.com/cluster: golden
 PodDisruptionBudget/golden-manager:
   apiVersion: policy/v1
   kind: PodDisruptionBudget

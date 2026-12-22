@@ -79,22 +79,25 @@ func (b *IndexerPDBBuilder) Build() *policyv1.PodDisruptionBudget {
 	}
 
 	var pdbSpec *v1.PodDisruptionBudgetSpec
+	var replicas int32
 	if b.cluster.Spec.Indexer != nil {
 		pdbSpec = b.cluster.Spec.Indexer.PodDisruptionBudget
+		replicas = b.cluster.Spec.Indexer.GetTotalReplicas()
 	}
-	setIndexerDisruptionLimit(&pdb.Spec, pdbSpec)
+	setIndexerDisruptionLimit(&pdb.Spec, pdbSpec, replicas)
 	return pdb
 }
 
 // setIndexerDisruptionLimit sets maxUnavailable or minAvailable from the PDB settings:
 // MaxUnavailable takes priority over MinAvailable (a PDB holds only one), and minAvailable
-// defaults to constants.DefaultIndexerPDBMinAvailable.
-func setIndexerDisruptionLimit(spec *policyv1.PodDisruptionBudgetSpec, pdbSpec *v1.PodDisruptionBudgetSpec) {
+// defaults to constants.DefaultIndexerPDBMinAvailable, capped at replicas-1 so that one pod
+// can still be evicted to drain a node.
+func setIndexerDisruptionLimit(spec *policyv1.PodDisruptionBudgetSpec, pdbSpec *v1.PodDisruptionBudgetSpec, replicas int32) {
 	if pdbSpec != nil && pdbSpec.MaxUnavailable != nil {
 		spec.MaxUnavailable = &intstr.IntOrString{Type: intstr.Int, IntVal: *pdbSpec.MaxUnavailable}
 		return
 	}
-	minAvailable := constants.DefaultIndexerPDBMinAvailable
+	minAvailable := min(constants.DefaultIndexerPDBMinAvailable, max(replicas-1, 0))
 	if pdbSpec != nil && pdbSpec.MinAvailable != nil {
 		minAvailable = *pdbSpec.MinAvailable
 	}
@@ -118,7 +121,7 @@ func BuildIndexerNodePoolPDB(cluster *v1.WazuhCluster, pool *v1.IndexerNodePoolS
 			Selector: &metav1.LabelSelector{MatchLabels: selector},
 		},
 	}
-	setIndexerDisruptionLimit(&pdb.Spec, pool.PodDisruptionBudget)
+	setIndexerDisruptionLimit(&pdb.Spec, pool.PodDisruptionBudget, pool.Replicas)
 	return pdb
 }
 

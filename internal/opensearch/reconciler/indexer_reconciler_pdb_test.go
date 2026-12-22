@@ -81,7 +81,7 @@ func TestIndexerReconciler_ReconcileIndexerPDB(t *testing.T) {
 				},
 			},
 			wantPDB:          true,
-			wantMinAvailable: constants.DefaultIndexerPDBMinAvailable,
+			wantMinAvailable: 1, // capped at replicas-1: one pod can still be evicted
 			wantErr:          false,
 		},
 		{
