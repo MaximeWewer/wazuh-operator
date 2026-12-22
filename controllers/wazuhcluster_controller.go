@@ -1923,17 +1923,17 @@ func (r *WazuhClusterReconciler) recordCertificateExpiryDaysMetrics(ctx context.
 	type certInfo struct {
 		certType   string
 		secretName string
-		certKey    string
+		certKeys   []string
 	}
 
 	certs := []certInfo{
-		{"ca", cluster.Name + "-ca", constants.SecretKeyCACert},
-		{"indexer", constants.IndexerCertsName(cluster.Name), constants.SecretKeyNodeCert},
-		{"dashboard", constants.DashboardCertsName(cluster.Name), constants.SecretKeyNodeCert},
-		{"manager-master", constants.ManagerMasterCertsName(cluster.Name), constants.SecretKeyNodeCert},
-		{"manager-worker", constants.ManagerWorkerCertsName(cluster.Name), constants.SecretKeyNodeCert},
-		{"admin", constants.AdminCertsName(cluster.Name), constants.SecretKeyAdminCert},
-		{"filebeat", constants.FilebeatCertsName(cluster.Name), constants.SecretKeyNodeCert},
+		{"ca", cluster.Name + "-ca", []string{constants.SecretKeyCACert}},
+		{"indexer", constants.IndexerCertsName(cluster.Name), []string{constants.SecretKeyTLSCert, constants.SecretKeyNodeCert}},
+		{"dashboard", constants.DashboardCertsName(cluster.Name), []string{constants.SecretKeyTLSCert, constants.SecretKeyNodeCert}},
+		{"manager-master", constants.ManagerMasterCertsName(cluster.Name), []string{constants.SecretKeyTLSCert, constants.SecretKeyNodeCert}},
+		{"manager-worker", constants.ManagerWorkerCertsName(cluster.Name), []string{constants.SecretKeyTLSCert, constants.SecretKeyNodeCert}},
+		{"admin", constants.AdminCertsName(cluster.Name), []string{constants.SecretKeyTLSCert, constants.SecretKeyAdminCert}},
+		{"filebeat", constants.FilebeatCertsName(cluster.Name), []string{constants.SecretKeyTLSCert, constants.SecretKeyNodeCert}},
 	}
 
 	now := time.Now()
@@ -1943,8 +1943,8 @@ func (r *WazuhClusterReconciler) recordCertificateExpiryDaysMetrics(ctx context.
 			log.V(2).Info("Cannot read certificate secret for expiry metrics", "secret", ci.secretName, "error", err)
 			continue
 		}
-		certPEM, ok := secret.Data[ci.certKey]
-		if !ok {
+		certPEM := certificates.FirstCertPEM(secret.Data, ci.certKeys...)
+		if certPEM == nil {
 			continue
 		}
 		expiry, err := certificates.GetCertificateExpiry(certPEM)

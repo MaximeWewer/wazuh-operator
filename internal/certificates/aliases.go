@@ -137,6 +137,17 @@ func GetCertificateExpiry(certPEM []byte) (time.Time, error) {
 	return certcommon.GetCertificateExpiry(certPEM)
 }
 
+// FirstCertPEM returns the first non-empty value of data among keys. Certificate
+// Secrets hold a leaf under "tls.crt", or under a legacy name such as "node.crt".
+func FirstCertPEM(data map[string][]byte, keys ...string) []byte {
+	for _, k := range keys {
+		if v := data[k]; len(v) > 0 {
+			return v
+		}
+	}
+	return nil
+}
+
 // --- DN functions ---
 
 // FormatDN formats a Distinguished Name string from the given components

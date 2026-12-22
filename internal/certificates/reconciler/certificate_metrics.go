@@ -128,13 +128,13 @@ func (r *CertificateReconciler) recordCertificateExpiryMetrics(ctx context.Conte
 	log := logf.FromContext(ctx)
 
 	// Helper to get certificate expiry from secret
-	getCertExpiry := func(secretName, certKey string) int64 {
+	getCertExpiry := func(secretName string, certKeys ...string) int64 {
 		secret := &corev1.Secret{}
 		if err := r.Get(ctx, types.NamespacedName{Name: secretName, Namespace: cluster.Namespace}, secret); err != nil {
 			return 0
 		}
-		certPEM, ok := secret.Data[certKey]
-		if !ok {
+		certPEM := certificates.FirstCertPEM(secret.Data, certKeys...)
+		if certPEM == nil {
 			return 0
 		}
 		expiry, err := certificates.GetCertificateExpiry(certPEM)
@@ -151,27 +151,32 @@ func (r *CertificateReconciler) recordCertificateExpiryMetrics(ctx context.Conte
 	}
 
 	// Record Indexer certificate expiry
-	if expiry := getCertExpiry(constants.IndexerCertsName(cluster.Name), constants.SecretKeyNodeCert); expiry > 0 {
+	if expiry := getCertExpiry(constants.IndexerCertsName(cluster.Name), constants.SecretKeyTLSCert, constants.SecretKeyNodeCert); expiry > 0 {
 		metrics.SetWazuhCertificateExpiry(cluster.Name, cluster.Namespace, "indexer", expiry)
 	}
 
 	// Record Dashboard certificate expiry
-	if expiry := getCertExpiry(constants.DashboardCertsName(cluster.Name), constants.SecretKeyNodeCert); expiry > 0 {
+	if expiry := getCertExpiry(constants.DashboardCertsName(cluster.Name), constants.SecretKeyTLSCert, constants.SecretKeyNodeCert); expiry > 0 {
 		metrics.SetWazuhCertificateExpiry(cluster.Name, cluster.Namespace, "dashboard", expiry)
 	}
 
 	// Record Manager master certificate expiry
-	if expiry := getCertExpiry(constants.ManagerMasterCertsName(cluster.Name), constants.SecretKeyNodeCert); expiry > 0 {
+	if expiry := getCertExpiry(constants.ManagerMasterCertsName(cluster.Name), constants.SecretKeyTLSCert, constants.SecretKeyNodeCert); expiry > 0 {
 		metrics.SetWazuhCertificateExpiry(cluster.Name, cluster.Namespace, "manager-master", expiry)
 	}
 
 	// Record Manager worker certificate expiry
-	if expiry := getCertExpiry(constants.ManagerWorkerCertsName(cluster.Name), constants.SecretKeyNodeCert); expiry > 0 {
+	if expiry := getCertExpiry(constants.ManagerWorkerCertsName(cluster.Name), constants.SecretKeyTLSCert, constants.SecretKeyNodeCert); expiry > 0 {
 		metrics.SetWazuhCertificateExpiry(cluster.Name, cluster.Namespace, "manager-worker", expiry)
 	}
 
 	// Record Admin certificate expiry
-	if expiry := getCertExpiry(constants.AdminCertsName(cluster.Name), constants.SecretKeyAdminCert); expiry > 0 {
+	if expiry := getCertExpiry(constants.AdminCertsName(cluster.Name), constants.SecretKeyTLSCert, constants.SecretKeyAdminCert); expiry > 0 {
 		metrics.SetWazuhCertificateExpiry(cluster.Name, cluster.Namespace, "admin", expiry)
+	}
+
+	// Record Filebeat certificate expiry
+	if expiry := getCertExpiry(constants.FilebeatCertsName(cluster.Name), constants.SecretKeyTLSCert, constants.SecretKeyNodeCert); expiry > 0 {
+		metrics.SetWazuhCertificateExpiry(cluster.Name, cluster.Namespace, "filebeat", expiry)
 	}
 }
