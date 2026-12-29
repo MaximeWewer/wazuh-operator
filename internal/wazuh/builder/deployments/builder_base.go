@@ -1194,14 +1194,22 @@ fi
 
 // seedDefaultsPaths are the PVC-backed directories whose image defaults the Wazuh
 // entrypoint would seed on an empty volume (mount_permanent_data), excluding the API
-// configuration (handled by seed-api-config) and the runtime state dirs (logs, queue,
-// multigroups) that the daemons recreate themselves.
+// configuration (handled by seed-api-config) and the runtime state dirs (see
+// seedStatePaths).
 var seedDefaultsPaths = []string{
 	constants.PathWazuhConfig,
 	constants.PathWazuhIntegrations,
 	constants.PathWazuhActiveResponse,
 	constants.PathWazuhAgentless,
 	constants.PathWazuhWodles,
+}
+
+// seedStatePaths are the runtime state directories. The daemons do not recreate their
+// subdirectories (wazuh-execd stops when queue/alerts is missing), and the entrypoint only
+// seeds an empty directory: a first start interrupted halfway would never be completed.
+var seedStatePaths = []string{
+	constants.PathWazuhQueue,
+	constants.PathWazuhLogs,
 }
 
 // buildSeedDefaultsInitContainer restores the image's default files into the PVC-backed
@@ -1219,11 +1227,12 @@ var seedDefaultsPaths = []string{
 // repairs a PVC left incomplete by an earlier operator version, without ever overwriting
 // existing data or operator-managed files. The mounts mirror the main container's PVC
 // mounts (including per-path volume claims) so the files land on the volume the manager
-// actually reads.
+// actually reads. The state directories (seedStatePaths) only get their missing entries:
+// the ownership and modes the daemons gave to the existing ones are left alone.
 func (b *baseStatefulSetBuilder[T]) buildSeedDefaultsInitContainer(image string) corev1.Container {
 	var mounts []corev1.VolumeMount
 	for _, m := range wazuhDataBaseMounts() {
-		if m.Name == constants.VolumeNameWazuhData && slices.Contains(seedDefaultsPaths, m.MountPath) {
+		if m.Name == constants.VolumeNameWazuhData && (slices.Contains(seedDefaultsPaths, m.MountPath) || slices.Contains(seedStatePaths, m.MountPath)) {
 			mounts = append(mounts, m)
 		}
 	}
@@ -1245,6 +1254,15 @@ for dir in ` + strings.Join(seedDefaultsPaths, " ") + `; do
   else
     echo "WARNING: image backup $BACKUP$dir not found; skipping"
   fi
+done
+for dir in ` + strings.Join(seedStatePaths, " ") + `; do
+  [ -d "$BACKUP$dir" ] || continue
+  (cd "$BACKUP$dir" && find . -mindepth 1) | while IFS= read -r entry; do
+    if [ ! -e "$dir/$entry" ]; then
+      cp -a "$BACKUP$dir/$entry" "$dir/$entry"
+      echo "Restored $dir/${entry#./}"
+    fi
+  done
 done`,
 		},
 		VolumeMounts: mounts,

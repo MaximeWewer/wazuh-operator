@@ -3582,6 +3582,15 @@ StatefulSet/golden-manager-master:
                 echo "WARNING: image backup $BACKUP$dir not found; skipping"
               fi
             done
+            for dir in /var/ossec/queue /var/ossec/logs; do
+              [ -d "$BACKUP$dir" ] || continue
+              (cd "$BACKUP$dir" && find . -mindepth 1) | while IFS= read -r entry; do
+                if [ ! -e "$dir/$entry" ]; then
+                  cp -a "$BACKUP$dir/$entry" "$dir/$entry"
+                  echo "Restored $dir/${entry#./}"
+                fi
+              done
+            done
           image: wazuh/wazuh-manager:4.14.11
           imagePullPolicy: IfNotPresent
           name: seed-defaults
@@ -3592,6 +3601,12 @@ StatefulSet/golden-manager-master:
           - mountPath: /var/ossec/etc
             name: wazuh-data
             subPath: wazuh/etc
+          - mountPath: /var/ossec/logs
+            name: wazuh-data
+            subPath: wazuh/logs
+          - mountPath: /var/ossec/queue
+            name: wazuh-data
+            subPath: wazuh/queue
           - mountPath: /var/ossec/integrations
             name: wazuh-data
             subPath: wazuh/integrations
@@ -4104,6 +4119,15 @@ StatefulSet/golden-manager-worker:
                 echo "WARNING: image backup $BACKUP$dir not found; skipping"
               fi
             done
+            for dir in /var/ossec/queue /var/ossec/logs; do
+              [ -d "$BACKUP$dir" ] || continue
+              (cd "$BACKUP$dir" && find . -mindepth 1) | while IFS= read -r entry; do
+                if [ ! -e "$dir/$entry" ]; then
+                  cp -a "$BACKUP$dir/$entry" "$dir/$entry"
+                  echo "Restored $dir/${entry#./}"
+                fi
+              done
+            done
           image: wazuh/wazuh-manager:4.14.11
           imagePullPolicy: IfNotPresent
           name: seed-defaults
@@ -4114,6 +4138,12 @@ StatefulSet/golden-manager-worker:
           - mountPath: /var/ossec/etc
             name: wazuh-data
             subPath: wazuh/etc
+          - mountPath: /var/ossec/logs
+            name: wazuh-data
+            subPath: wazuh/logs
+          - mountPath: /var/ossec/queue
+            name: wazuh-data
+            subPath: wazuh/queue
           - mountPath: /var/ossec/integrations
             name: wazuh-data
             subPath: wazuh/integrations

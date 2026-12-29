@@ -1,6 +1,9 @@
 package deployments
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -65,5 +68,58 @@ func TestSeedDefaultsFollowsVolumeClaims(t *testing.T) {
 	}
 	if m.Name != SplitVolumeName(constants.PathWazuhConfig) || m.SubPath != "" {
 		t.Errorf("etc mount = %+v, want the dedicated PVC", m)
+	}
+}
+
+// TestSeedDefaultsCompletesStateDirectories runs the script on a queue directory left by an
+// interrupted first start: the missing entries come back, the existing ones are untouched.
+func TestSeedDefaultsCompletesStateDirectories(t *testing.T) {
+	c, idx := findInit(NewManagerStatefulSetBuilder("cluster", "ns", "master").Build(), constants.InitContainerNameSeedDefaults)
+	if idx < 0 {
+		t.Fatal("seed-defaults init container not rendered")
+	}
+	for _, p := range seedStatePaths {
+		if _, mi := findMount(c.VolumeMounts, p); mi < 0 {
+			t.Fatalf("%s not mounted in seed-defaults", p)
+		}
+	}
+
+	root := t.TempDir()
+	backup, live := filepath.Join(root, "backup"), filepath.Join(root, "live")
+	for _, d := range []string{
+		filepath.Join(backup, live, "queue/alerts"), filepath.Join(backup, live, "queue/db"),
+		filepath.Join(backup, live, "queue/syscollector"), filepath.Join(live, "queue/syscollector"),
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(live, "queue/db"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range map[string]string{
+		filepath.Join(backup, live, "queue/agents-timestamp"):              "",
+		filepath.Join(live, "queue/agents-timestamp"):                      "live",
+		filepath.Join(backup, live, "queue/syscollector/norm_config.json"): "{}",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	script := strings.NewReplacer("/var/ossec/data_tmp/permanent", backup, constants.PathWazuhBase, live).Replace(c.Command[2])
+	if out, err := exec.CommandContext(t.Context(), "bash", "-c", script).CombinedOutput(); err != nil { //nolint:gosec // script under test
+		t.Fatalf("script failed: %v\n%s", err, out)
+	}
+	for _, p := range []string{"queue/alerts", "queue/syscollector/norm_config.json"} {
+		if _, err := os.Stat(filepath.Join(live, p)); err != nil {
+			t.Errorf("%s not restored: %v", p, err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(live, "queue/agents-timestamp")); string(b) != "live" {
+		t.Errorf("agents-timestamp overwritten: %q", b)
+	}
+	if fi, err := os.Stat(filepath.Join(live, "queue/db")); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("mode of an existing directory changed: %v %v", fi.Mode(), err)
 	}
 }
