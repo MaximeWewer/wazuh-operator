@@ -568,3 +568,37 @@ func TestOrchestrateRestart_RevertedChange_ReplacesStrayPod(t *testing.T) {
 		t.Errorf("ready pods deleted while no rollout is in progress: %d left", len(remaining.Items))
 	}
 }
+
+// A StatefulSet whose last replaced pod is missing or not ready is not complete: the next
+// node pool must not lose a pod at the same time.
+func TestOrchestrateRestart_LastPodNotBack_IsNotComplete(t *testing.T) {
+	for name, pods := range map[string][]*corev1.Pod{
+		"missing": {
+			newPod("indexer-1", "ns", "indexer", "rev-2", true),
+			newPod("indexer-2", "ns", "indexer", "rev-2", true),
+		},
+		"not ready": {
+			newPod("indexer-0", "ns", "indexer", "rev-2", false),
+			newPod("indexer-1", "ns", "indexer", "rev-2", true),
+			newPod("indexer-2", "ns", "indexer", "rev-2", true),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, _ := runOrchestrator(t, newSTS("indexer", "ns", "rev-1", "rev-2", 3), &mockHealthChecker{healthy: true}, pods...)
+			if result.Phase != RestartPhaseInProgress {
+				t.Errorf("phase = %s, want InProgress", result.Phase)
+			}
+		})
+	}
+}
+
+// The next outdated pod stays while the previous one is not created again, even when the
+// health reading is not up to date yet.
+func TestOrchestrateRestart_MissingPod_DoesNotDeleteNext(t *testing.T) {
+	result, left := runOrchestrator(t, newSTS("indexer", "ns", "rev-1", "rev-2", 3), &mockHealthChecker{healthy: true},
+		newPod("indexer-0", "ns", "indexer", "rev-1", true),
+		newPod("indexer-1", "ns", "indexer", "rev-1", true))
+	if result.Phase != RestartPhaseInProgress || len(left.Items) != 2 {
+		t.Errorf("phase = %s, %d pods left, want InProgress and 2", result.Phase, len(left.Items))
+	}
+}

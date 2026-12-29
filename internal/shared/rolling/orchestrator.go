@@ -58,6 +58,7 @@ func NewOrchestrator(c client.Client) *RollingRestartOrchestrator {
 //  4. If a pod is terminating → InProgress (wait). If an outdated pod is not ready →
 //     delete it now (it serves nothing; waiting would deadlock recovery from a bad
 //     revision). If an updated pod is not ready → InProgress (wait for it).
+//     A missing pod is waited for too, also before reporting Complete.
 //  5. RollingUpdate → InProgress (the StatefulSet controller replaces the ready pods).
 //  6. Call healthChecker.IsHealthyForRestart() → if unhealthy, InProgress (wait).
 //  7. Delete ONE outdated pod (highest ordinal first when deleteHighestFirst=true).
@@ -106,6 +107,16 @@ func (o *RollingRestartOrchestrator) OrchestrateRestart(
 				TotalPods:   totalPods,
 				UpdatedPods: updatedCount,
 				Message:     "all pods are on current revision",
+			}, nil
+		}
+		// The last replaced pod may be missing or still starting: the caller moves on to
+		// another StatefulSet of the same cluster once this one is complete.
+		if msg := pendingPods(sts, updatedPods); msg != "" {
+			return &RestartResult{
+				Phase:       RestartPhaseInProgress,
+				TotalPods:   totalPods,
+				UpdatedPods: updatedCount,
+				Message:     msg,
 			}, nil
 		}
 		log.Info("Rolling restart complete", "totalPods", totalPods)
@@ -183,6 +194,16 @@ func (o *RollingRestartOrchestrator) OrchestrateRestart(
 		}
 	}
 
+	// Step 4d: Wait for a deleted pod that the StatefulSet controller has not created again.
+	if msg := pendingPods(sts, ownedPods); msg != "" {
+		return &RestartResult{
+			Phase:       RestartPhaseInProgress,
+			TotalPods:   totalPods,
+			UpdatedPods: updatedCount,
+			Message:     msg,
+		}, nil
+	}
+
 	// Step 5: RollingUpdate - the StatefulSet controller replaces the remaining pods.
 	if !managed {
 		return &RestartResult{
@@ -228,6 +249,24 @@ func (o *RollingRestartOrchestrator) OrchestrateRestart(
 		CurrentPod:  podToDelete.Name,
 		Message:     fmt.Sprintf("deleted pod %s (%d/%d updated)", podToDelete.Name, updatedCount, totalPods),
 	}, nil
+}
+
+// pendingPods tells which of the replicas of sts are missing, terminating or not ready,
+// empty when they all serve.
+func pendingPods(sts *appsv1.StatefulSet, pods []corev1.Pod) string {
+	want := int32(1)
+	if sts.Spec.Replicas != nil {
+		want = *sts.Spec.Replicas
+	}
+	if got := int32(len(pods)); got < want {
+		return fmt.Sprintf("waiting for %d missing pod(s) of %s", want-got, sts.Name)
+	}
+	for i := range pods {
+		if pods[i].DeletionTimestamp != nil || !isPodReady(&pods[i]) {
+			return fmt.Sprintf("waiting for pod %s to become ready", pods[i].Name)
+		}
+	}
+	return ""
 }
 
 // sortByOrdinal sorts pods by StatefulSet ordinal, highest first when highestFirst is set.
