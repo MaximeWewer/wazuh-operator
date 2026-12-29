@@ -83,6 +83,12 @@ func (b *IndexerPDBBuilder) Build() *policyv1.PodDisruptionBudget {
 	if b.cluster.Spec.Indexer != nil {
 		pdbSpec = b.cluster.Spec.Indexer.PodDisruptionBudget
 		replicas = b.cluster.Spec.Indexer.GetTotalReplicas()
+		// Only the pods this PDB selects count towards the default.
+		for _, pool := range b.cluster.Spec.Indexer.NodePools {
+			if slices.Contains(b.excludedNodePools, pool.Name) {
+				replicas -= pool.Replicas
+			}
+		}
 	}
 	setIndexerDisruptionLimit(&pdb.Spec, pdbSpec, replicas)
 	return pdb

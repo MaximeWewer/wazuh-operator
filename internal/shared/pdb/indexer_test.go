@@ -537,3 +537,27 @@ func TestIndexerPDBBuilder_ExcludedNodePools(t *testing.T) {
 		t.Errorf("exclusion = %+v", exprs)
 	}
 }
+
+// The default minAvailable counts only the pods the PDB selects, and always leaves room for
+// one eviction.
+func TestIndexerPDBDefaultAllowsOneEviction(t *testing.T) {
+	cluster := &v1.WazuhCluster{Spec: v1.WazuhClusterSpec{Indexer: &v1.WazuhIndexerClusterSpec{
+		NodePools: []v1.IndexerNodePoolSpec{{Name: "managers", Replicas: 3}, {Name: "data", Replicas: 2}},
+	}}}
+	for _, tt := range []struct {
+		name     string
+		excluded []string
+		want     int32
+	}{
+		{"all pools", nil, 2},
+		{"managers have their own PDB", []string{"managers"}, 1},
+		{"data has its own PDB", []string{"data"}, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := NewIndexerPDBBuilder(cluster).WithExcludedNodePools(tt.excluded).Build().Spec.MinAvailable.IntVal
+			if got != tt.want {
+				t.Errorf("minAvailable = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
