@@ -305,7 +305,7 @@ func (s *SecurityConfigSynchronizer) SyncRoles(ctx context.Context, cluster *waz
 
 		logger.V(1).Info("Syncing role", "role", role.Name)
 
-		rolePath := "/_plugins/_security/api/roles/" + role.Name
+		rolePath := "/_plugins/_security/api/roles/" + role.ResolveRoleName()
 
 		// Presence-only: skip the write when the role already exists - the per-CR
 		// OpenSearchRole controller owns its content. This avoids the redundant writes
@@ -400,7 +400,7 @@ func (s *SecurityConfigSynchronizer) SyncRoleMappings(ctx context.Context, clust
 
 		logger.V(1).Info("Syncing role mapping", "mapping", mapping.Name)
 
-		mappingPath := "/_plugins/_security/api/rolesmapping/" + mapping.Name
+		mappingPath := "/_plugins/_security/api/rolesmapping/" + mapping.ResolveRoleName()
 
 		// Presence-only: skip when the mapping already exists - the per-CR controller owns content.
 		if exists, err := s.securityResourceExists(ctx, osClient, mappingPath); err == nil && exists {
@@ -408,11 +408,13 @@ func (s *SecurityConfigSynchronizer) SyncRoleMappings(ctx context.Context, clust
 			continue
 		}
 
-		// Build the mapping request
-		reqBody := map[string]any{
-			"backend_roles": mapping.Spec.BackendRoles,
-			"hosts":         mapping.Spec.Hosts,
-			"users":         mapping.Spec.Users,
+		// Build the mapping request. Unset lists are omitted: the security API rejects null.
+		reqBody := api.RoleMapping{
+			Description:     mapping.Spec.Description,
+			BackendRoles:    mapping.Spec.BackendRoles,
+			Hosts:           mapping.Spec.Hosts,
+			Users:           mapping.Spec.Users,
+			AndBackendRoles: mapping.Spec.AndBackendRoles,
 		}
 
 		// Create the role mapping in OpenSearch (serialized via the security write lock)
