@@ -45,9 +45,8 @@ func BuildIndexerAntiAffinity(clusterName string, spec *v1.AntiAffinitySpec) *co
 	}
 
 	// Build label selector to match indexer pods
-	// Indexer StatefulSets use "wazuh-indexer" as component label
 	labelSelector := &metav1.LabelSelector{
-		MatchLabels: constants.SelectorLabels(clusterName, "wazuh-indexer"),
+		MatchLabels: constants.SelectorLabels(clusterName, constants.ComponentIndexer),
 	}
 
 	affinity := &corev1.Affinity{
