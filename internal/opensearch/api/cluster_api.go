@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/MaximeWewer/wazuh-operator/pkg/constants"
@@ -175,6 +176,69 @@ func (c *Client) GetShardsOnNode(ctx context.Context, nodeName string) ([]ShardI
 	}
 
 	return nodeShards, nil
+}
+
+// GetUnassignedShards returns the shards that are not allocated to any node
+func (c *Client) GetUnassignedShards(ctx context.Context) ([]ShardInfo, error) {
+	resp, err := c.Get(ctx, "/_cat/shards?h=index,shard,prirep,state&format=json")
+	if err != nil {
+		return nil, fmt.Errorf("failed to get shards: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("get shards failed with status %d: %s", resp.StatusCode, string(body))
+	}
+
+	var allShards []ShardInfo
+	if err := json.NewDecoder(resp.Body).Decode(&allShards); err != nil {
+		return nil, fmt.Errorf("failed to decode shards response: %w", err)
+	}
+
+	var unassigned []ShardInfo
+	for _, shard := range allShards {
+		if shard.State == "UNASSIGNED" {
+			unassigned = append(unassigned, shard)
+		}
+	}
+	return unassigned, nil
+}
+
+// CanAllocateShard returns the can_allocate decision OpenSearch gives for an unassigned
+// shard ("yes", "no", "throttled", "allocation_delayed"...), empty when the shard is no
+// longer unassigned.
+func (c *Client) CanAllocateShard(ctx context.Context, shard ShardInfo) (string, error) {
+	number, err := strconv.Atoi(shard.Shard)
+	if err != nil {
+		return "", fmt.Errorf("invalid shard number %q of index %s: %w", shard.Shard, shard.Index, err)
+	}
+	resp, err := c.Post(ctx, "/_cluster/allocation/explain", map[string]any{
+		"index":   shard.Index,
+		"shard":   number,
+		"primary": shard.PriRep == "p",
+	})
+	if err != nil {
+		return "", fmt.Errorf("failed to explain shard allocation: %w", err)
+	}
+	defer resp.Body.Close()
+
+	// The index was deleted since the shards were listed
+	if resp.StatusCode == http.StatusNotFound {
+		return "", nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return "", fmt.Errorf("shard allocation explain failed with status %d: %s", resp.StatusCode, string(body))
+	}
+
+	var explain struct {
+		CanAllocate string `json:"can_allocate"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&explain); err != nil {
+		return "", fmt.Errorf("failed to decode shard allocation explain response: %w", err)
+	}
+	return explain.CanAllocate, nil
 }
 
 // GetShardCount returns the number of shards on a specific node

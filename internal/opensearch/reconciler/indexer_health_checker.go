@@ -45,6 +45,10 @@ func NewIndexerHealthChecker(osClient *api.Client, desiredNodeCount int) *Indexe
 //   - No relocating shards (shard movement in progress)
 //   - No initializing shards (shards still recovering)
 //   - Number of nodes >= desired node count
+//   - No unassigned shard waiting for its turn to recover: recoveries are throttled, so a
+//     cluster can have many copies missing and none initializing at a given instant.
+//     Shards OpenSearch cannot allocate (more replicas than nodes, a replica that would
+//     land on an older version...) are ignored, waiting for them would never end.
 func (c *IndexerHealthChecker) IsHealthyForRestart(ctx context.Context) (bool, string, error) {
 	health, err := c.osClient.GetClusterHealth(ctx)
 	if err != nil {
@@ -67,5 +71,39 @@ func (c *IndexerHealthChecker) IsHealthyForRestart(ctx context.Context) (bool, s
 		return false, fmt.Sprintf("cluster has %d nodes, expected %d", health.NumberOfNodes, c.desiredNodeCount), nil
 	}
 
+	if health.UnassignedShards > 0 {
+		pending, err := c.hasPendingAllocation(ctx)
+		if err != nil {
+			return false, "", err
+		}
+		if pending {
+			return false, fmt.Sprintf("cluster has %d unassigned shards still to recover", health.UnassignedShards), nil
+		}
+	}
+
 	return true, fmt.Sprintf("cluster is %s with %d nodes", health.Status, health.NumberOfNodes), nil
+}
+
+// hasPendingAllocation tells whether at least one unassigned shard is going to be allocated.
+func (c *IndexerHealthChecker) hasPendingAllocation(ctx context.Context) (bool, error) {
+	shards, err := c.osClient.GetUnassignedShards(ctx)
+	if err != nil {
+		return false, err
+	}
+	seen := make(map[api.ShardInfo]bool, len(shards))
+	for _, shard := range shards {
+		// The replicas of a shard are identical here, and get the same answer
+		if seen[shard] {
+			continue
+		}
+		seen[shard] = true
+		decision, err := c.osClient.CanAllocateShard(ctx, shard)
+		if err != nil {
+			return false, err
+		}
+		if decision != "no" && decision != "no_valid_shard_copy" {
+			return true, nil
+		}
+	}
+	return false, nil
 }

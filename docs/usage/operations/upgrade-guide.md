@@ -267,7 +267,9 @@ fixed revision instead of waiting forever for that pod to become ready.
 
 Set `updateStrategy: OnDelete` to let the operator drive the restart. It replaces one pod at a
 time and waits for the cluster to be healthy before it replaces the next one. It checks the
-OpenSearch cluster health for the indexer and pod readiness for the managers.
+OpenSearch cluster health for the indexer and pod readiness for the managers. For the indexer,
+it also waits for the missing shard copies to be rebuilt, except those OpenSearch cannot place
+(for example more replicas than nodes).
 
 `.status.rollingRestart` tracks the progress:
 
