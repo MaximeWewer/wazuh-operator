@@ -17,6 +17,10 @@ limitations under the License.
 package plugins
 
 import (
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -123,13 +127,6 @@ func TestBuildInstallInitContainer(t *testing.T) {
 	}
 	if !strings.Contains(script, "repository-gcs") {
 		t.Error("script should install repository-gcs")
-	}
-	if !strings.Contains(script, repoPluginsMarkerFile) {
-		t.Error("script should reference repo plugins marker file")
-	}
-	// Should check for monitoring marker file
-	if !strings.Contains(script, ".plugins-initialized") {
-		t.Error("script should check for monitoring marker file")
 	}
 }
 
@@ -421,5 +418,114 @@ func TestMultiplePlugins(t *testing.T) {
 	}
 	if secretMounts != 2 {
 		t.Errorf("expected 2 secret volume mounts, got %d", secretMounts)
+	}
+}
+
+// runInstallScript runs the init container script on temporary directories, with a fake
+// opensearch-plugin that installs plugins for the given OpenSearch version.
+func runInstallScript(t *testing.T, version string, volume map[string]string, installFails bool) (map[string]string, string, error) {
+	t.Helper()
+	root := t.TempDir()
+	home, dest := filepath.Join(root, "home"), filepath.Join(root, "dest")
+	write := func(dir, name, v string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if v == "" {
+			return
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, "plugin-descriptor.properties"), []byte("version="+v+".0\nopensearch.version="+v+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"opensearch-security", "opensearch-sql"} {
+		write(filepath.Join(home, "plugins"), name, version)
+	}
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range volume {
+		write(dest, name, v)
+	}
+	// Marker left by the operator versions that relied on it
+	if err := os.WriteFile(filepath.Join(dest, ".repo-plugins-initialized"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	installer := "#!/bin/sh\nmkdir -p " + home + "/plugins/$3\nprintf 'opensearch.version=" + version + "\\n' > " + home + "/plugins/$3/plugin-descriptor.properties\n"
+	if installFails {
+		installer = "#!/bin/sh\nexit 1\n"
+	}
+	if err := os.MkdirAll(filepath.Join(home, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "bin", "opensearch-plugin"), []byte(installer), 0o700); err != nil { //nolint:gosec // executed by the script
+		t.Fatal(err)
+	}
+
+	i := &RepositoryPluginInstaller{Plugins: []wazuhv1.RepositoryPluginConfig{{Name: "repository-s3"}}}
+	script := strings.NewReplacer("/usr/share/wazuh-indexer", home, "/mnt/plugins", dest).Replace(i.BuildInstallInitContainer().Args[0])
+	out, err := exec.CommandContext(t.Context(), "sh", "-c", script).CombinedOutput() //nolint:gosec // script under test
+
+	got := map[string]string{}
+	entries, readErr := os.ReadDir(dest)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		d, _ := os.ReadFile(filepath.Join(dest, e.Name(), "plugin-descriptor.properties"))
+		_, v, _ := strings.Cut(string(d), "opensearch.version=")
+		got[e.Name()] = strings.TrimSpace(v)
+	}
+	return got, string(out), err
+}
+
+func TestInstallScript(t *testing.T) {
+	want := map[string]string{"opensearch-security": "2.19.7", "opensearch-sql": "2.19.7", "repository-s3": "2.19.7"}
+	wantExporter := maps.Clone(want)
+	wantExporter["prometheus-exporter"] = "2.19.7"
+	for name, tc := range map[string]struct {
+		volume map[string]string
+		want   map[string]string
+	}{
+		"empty volume": {nil, want},
+		"plugin removed by the monitoring init container": {
+			map[string]string{"opensearch-security": "2.19.7", "opensearch-sql": "2.19.7", "prometheus-exporter": "2.19.7"}, wantExporter,
+		},
+		"version change without monitoring": {
+			map[string]string{"opensearch-security": "2.19.6", "opensearch-sql": "2.19.6", "opensearch-old": "2.19.6", "repository-s3": "2.19.6"}, want,
+		},
+		"interrupted copy": {
+			map[string]string{"opensearch-security": "2.19.7", ".staging": "", "repository-s3": ""}, want,
+		},
+		"up to date": {want, want},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, out, err := runInstallScript(t, "2.19.7", tc.volume, false)
+			if err != nil {
+				t.Fatalf("script failed: %v\n%s", err, out)
+			}
+			if !maps.Equal(got, tc.want) {
+				t.Errorf("plugins = %v, want %v\n%s", got, tc.want, out)
+			}
+		})
+	}
+}
+
+// A failed download must stop the pod start, not be recorded as a success.
+func TestInstallScript_DownloadFails(t *testing.T) {
+	if _, out, err := runInstallScript(t, "2.19.7", nil, true); err == nil {
+		t.Errorf("script succeeded without the plugin:\n%s", out)
+	}
+}
+
+// Once installed, a plugin is not downloaded again on each restart.
+func TestInstallScript_NoDownloadWhenUpToDate(t *testing.T) {
+	volume := map[string]string{"opensearch-security": "2.19.7", "opensearch-sql": "2.19.7", "repository-s3": "2.19.7"}
+	if _, out, err := runInstallScript(t, "2.19.7", volume, true); err != nil {
+		t.Errorf("script needed a download: %v\n%s", err, out)
 	}
 }

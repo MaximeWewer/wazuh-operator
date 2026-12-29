@@ -28,10 +28,6 @@ import (
 )
 
 const (
-	// repoPluginsMarkerFile is used to track if repository plugins have been initialized
-	// Separate from monitoring's .plugins-initialized to avoid conflicts
-	repoPluginsMarkerFile = ".repo-plugins-initialized"
-
 	// keystoreVolumeName is the emptyDir volume for the keystore
 	keystoreVolumeName = "opensearch-keystore"
 
@@ -72,6 +68,77 @@ func (i *RepositoryPluginInstaller) NeedsInstallation() bool {
 	return i != nil && len(i.Plugins) > 0
 }
 
+// repositoryPluginsScript brings the plugins of the persistent volume in line with the
+// image: OpenSearch refuses to start on a plugin built for another version, and on
+// repository credentials whose plugin is missing. It compares the descriptor of each
+// plugin instead of trusting a marker file, which outlives the plugins it describes when
+// the monitoring init container empties the directory on a version change. A plugin is
+// staged then renamed, so an interrupted copy is never taken for a complete one.
+const repositoryPluginsScript = `
+set -e
+echo "Repository plugin installer: %s"
+
+IMAGE_PLUGINS=/usr/share/wazuh-indexer/plugins
+DEST=/mnt/plugins
+STAGING="$DEST/.staging"
+
+built_for() {
+    sed -n 's/^opensearch\.version=//p' "$1/plugin-descriptor.properties" 2>/dev/null || true
+}
+
+copy_plugin() {
+    rm -rf "$STAGING"
+    mkdir "$STAGING"
+    cp -r "$IMAGE_PLUGINS/$1" "$STAGING/"
+    mv "$STAGING/$1" "$DEST/$1"
+    rm -rf "$STAGING"
+}
+
+TARGET=""
+for dir in "$IMAGE_PLUGINS"/*/; do
+    TARGET=$(built_for "$dir")
+    if [ -n "$TARGET" ]; then
+        break
+    fi
+done
+if [ -z "$TARGET" ]; then
+    echo "ERROR: no plugin descriptor found in $IMAGE_PLUGINS"
+    exit 1
+fi
+
+# Remove the plugins built for another OpenSearch version
+for dir in "$DEST"/*/; do
+    [ -d "$dir" ] || continue
+    if [ "$(built_for "$dir")" != "$TARGET" ]; then
+        echo "Removing $(basename "$dir"), not built for OpenSearch $TARGET"
+        rm -rf "$dir"
+    fi
+done
+
+# Restore the built-in plugins that are missing
+for dir in "$IMAGE_PLUGINS"/*/; do
+    name=$(basename "$dir")
+    if [ ! -d "$DEST/$name" ]; then
+        copy_plugin "$name"
+    fi
+done
+
+# Install the repository plugins that are missing
+for name in %s; do
+    if [ -d "$DEST/$name" ]; then
+        echo "$name already installed for OpenSearch $TARGET"
+        continue
+    fi
+    echo "Installing $name..."
+    if [ ! -d "$IMAGE_PLUGINS/$name" ]; then
+        /usr/share/wazuh-indexer/bin/opensearch-plugin install -b "$name"
+    fi
+    copy_plugin "$name"
+    echo "$name installed successfully"
+done
+echo "Repository plugins initialization completed"
+`
+
 // BuildInstallInitContainer creates an init container to install repository plugins
 func (i *RepositoryPluginInstaller) BuildInstallInitContainer() corev1.Container {
 	pluginNames := make([]string, len(i.Plugins))
@@ -79,31 +146,7 @@ func (i *RepositoryPluginInstaller) BuildInstallInitContainer() corev1.Container
 		pluginNames[idx] = p.Name
 	}
 
-	installScript := fmt.Sprintf(`
-set -e
-echo "Repository plugin installer: %s"
-
-# Check if repository plugins have already been initialized
-if [ -f "/mnt/plugins/%s" ]; then
-    echo "Repository plugins already initialized"
-    exit 0
-fi
-
-# If monitoring plugin has already initialized base plugins, skip base copy
-if [ -f "/mnt/plugins/.plugins-initialized" ]; then
-    echo "Base plugins already present (monitoring plugin initialized)"
-else
-    echo "Copying built-in plugins to persistent volume..."
-    cp -r /usr/share/wazuh-indexer/plugins/* /mnt/plugins/
-fi
-
-# Install each repository plugin
-%s
-
-# Mark repository plugins as initialized
-touch /mnt/plugins/%s
-echo "Repository plugins initialization completed"
-`, strings.Join(pluginNames, ", "), repoPluginsMarkerFile, i.buildPluginInstallCommands(), repoPluginsMarkerFile)
+	installScript := fmt.Sprintf(repositoryPluginsScript, strings.Join(pluginNames, ", "), strings.Join(pluginNames, " "))
 
 	return corev1.Container{
 		Name:    "install-repository-plugins",
@@ -134,27 +177,6 @@ echo "Repository plugins initialization completed"
 			},
 		},
 	}
-}
-
-// buildPluginInstallCommands generates the shell commands to install each plugin
-func (i *RepositoryPluginInstaller) buildPluginInstallCommands() string {
-	var commands []string
-	for _, p := range i.Plugins {
-		cmd := fmt.Sprintf(`echo "Installing %s..."
-/usr/share/wazuh-indexer/bin/opensearch-plugin install -b %s || {
-    echo "ERROR: Failed to install %s, continuing..."
-}
-# Copy the plugin to persistent volume if installed
-pluginDir="/usr/share/wazuh-indexer/plugins/%s"
-if [ -d "$pluginDir" ]; then
-    cp -r "$pluginDir" /mnt/plugins/
-    echo "%s installed successfully"
-else
-    echo "WARNING: %s not found after installation"
-fi`, p.Name, p.Name, p.Name, p.Name, p.Name, p.Name)
-		commands = append(commands, cmd)
-	}
-	return strings.Join(commands, "\n")
 }
 
 // BuildKeystoreInitContainer creates an init container to set up the OpenSearch keystore
